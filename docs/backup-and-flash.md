@@ -2,6 +2,25 @@
 
 No build or test command requires a device. Do not use a write command until the owner has approved overwriting the exact target and a verified private backup exists. A backup made after a previous flash contains the **current image**. It cannot recover the original factory image. Look for the original private dump or a vendor recovery package for the exact revision.
 
+## Update an existing NEXA installation on Linux
+
+Identify the ES3C35P and its port as described in section 1. Close other serial tools, safely unmount external storage and maintain stable USB power. For an approved update on a board already running NEXA ONE Standard, run this from the firmware checkout. **This command writes the application without another prompt.**
+
+```bash
+./scripts/update_es3c35p.sh /dev/ttyACM0
+```
+
+The script uses an existing ESP-IDF v5.4.5 installation or downloads and installs that release in a new `~/esp-idf-v5.4.5` directory. The [build prerequisites](bring-up.md#3-target-build) apply. Initial setup and uncached components need internet access on the build host. The map runs offline. The helper targets Linux USB Serial/JTAG and esptool 4.x. It does the following.
+
+1. Check serial access, rebuild, inspect the ESP32-S3 application header, SHA-256 digest, partition offset and size. Pause the user unit `nexa.service` if active and request a restart on exit.
+2. Recheck USB identity on every operation, check security information and flash capacity, then save two matching 16 MiB dumps, their SHA-256 sums and the USB serial under a new private `~/.nexa-backups/es3c35p.*` directory. Keep this directory private and copy it to secure storage.
+3. Require the existing partition table to match the generated one and the installed application to identify itself as `nexa-one-standard`. A vendor image or different layout requires the manual first-install procedure below. Never override a failed check.
+4. Write only the application at `0x10000` if different, run [esptool verify_flash](https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/esptool/advanced-commands.html) and reset. The updater leaves the bootloader, NVS and partition table in place. It does not initiate a full restore on failure.
+
+If a check fails before writing, the device may remain in download mode. Press RESET to resume. If a write or verification fails, keep the verified backup and follow section 4. A successful verification covers flash contents only. Check the display and touch using section 5.
+
+Run `python3 -m unittest discover -s tests -p test_update.py -v` for the synthetic update tests. They use temporary files and a simulated flash tool, without opening any serial device.
+
 ## 1. Identify the board
 
 - Photograph the PCB markings and both sides, record the boot logo, version screen, flash size and existing partitions. Do not infer the factory software from the product name. Confirm that this is the LCDWiki ES3C35P variant described in [board.md](board.md).
