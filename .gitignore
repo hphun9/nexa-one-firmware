@@ -1,0 +1,13 @@
+build/
+.toolchain/
+dist/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+*.bin
+*.elf
+*.map
+*.pyc
+__pycache__/
+.DS_Store
+._*

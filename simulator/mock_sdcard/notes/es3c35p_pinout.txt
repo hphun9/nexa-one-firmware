@@ -1,0 +1,8 @@
+NEXA ONE Standard v0.1.0 — ES3C35P Quick Notes
+------------------------------------------------
+MCU: ESP32-S3R8 (240 MHz, 16MB Flash, 8MB OPI PSRAM)
+Panel: 3.5" IPS ST77922 QSPI (320x480 native -> 480x320 landscape)
+Touch: Sitronix integrated controller @ I2C 0x55 (GPIO38/39, RST=48)
+Audio: ES8311 @ 0x18 + SC8002B (AUDIO_EN=GPIO1 active LOW)
+SD Card: 4-bit SDMMC Slot 1 (CLK=5, CMD=4, D0..D3=6,7,2,3)
+RGB LED: WS2812B @ GPIO40
