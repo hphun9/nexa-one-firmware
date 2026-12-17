@@ -1,11 +1,13 @@
 # LCDWiki ES3C35P Hardware Reference (NEXA ONE Standard)
 
+> **Verification scope** — The [official specification](https://www.lcdwiki.com/res/ES3C35P/3.5inch_IPS_ESP32-S3_Specification_V1.0.pdf) and [product I/O table](https://www.lcdwiki.com/3.5inch_ESP32-S3_Display) agree with the display, capacitive touch, USB, UART, audio, SD and LED GPIO assignments used below. The schematic pin references and bench observations are inherited from the v0.7.0 project notes. The schematic and quick-start downloads could not be independently retrieved during the map update. Confirm the PCB revision and the specific nets on the matching schematic before changing wiring. USB identification alone cannot establish these details.
+
 ## 1. Board Identification
 
 - **Model**: LCDWiki `ES3C35P` (also sold as `ES3C35P-NS` without speaker, and rebadged on retail listings)
 - **MCU**: Espressif **ESP32-S3R8** (QFN56, Xtensa LX7 dual-core @ 240 MHz, 40 MHz crystal)
 - **Memory**:
-  - **Flash**: 16 MB external QSPI Flash (QIO, 80 MHz)
+  - **Flash**: 16 MB external QSPI flash. The project now defaults to DIO boot at 80 MHz
   - **PSRAM**: 8 MB internal Octal (OPI) PSRAM @ 80 MHz (`CONFIG_SPIRAM_MODE_OCT=y`)
 - **Display**: 3.5-inch IPS TFT (`HMX035CTFT-001`), Sitronix **ST77922** controller, Quad-SPI (QSPI), native `320x480` portrait (`RGB565`), `480x320` landscape UI
 - **Touch**: Integrated Sitronix capacitive touch controller on ST77922 die, I2C address `0x55` (ST7123-compatible 16-bit big-endian register map)
@@ -25,7 +27,7 @@
 7. LVGL v9 Documentation: <https://docs.lvgl.io/>
 8. Cross-checked probed ES3C35P hardware reference: <https://github.com/jlmeredith/ES3C35P/blob/main/docs/HARDWARE.md>
 
-## 3. Verified Pin Mapping (`ESP32-S3R8`)
+## 3. ES3C35P reference pin mapping (`ESP32-S3R8`)
 
 | Subsystem | Signal | GPIO | Direction / Notes | Verification Source |
 |---|---|---:|---|---|
@@ -64,7 +66,7 @@
 
 ## 4. Documented Vendor Errata & Critical Driver Quirks
 
-1. **Touch I2C Address (`0x55` vs `0x38`)**: Some vendor Spec PDF versions claim `0x38`. The actual integrated Sitronix touch controller responds at **`0x55`** (`0x28` also appears after reset and is unused).
+1. **Touch I2C Address (`0x55` vs `0x38`)**: The linked LCDWiki specification, page 5, lists **`0x55`**, which matches the existing driver. Verify the address on the actual unit after reset.
 2. **Touch Reset vs Interrupt in IO Table**: `ESP32-S3_IO资源分配表.xlsx` swaps the descriptions of `IO47` and `IO48`. The schematic (`U7` pins 36/37) unambiguously wires **`IO48` = `CTP_RST`** and **`IO47` = `CTP_INT`**.
 3. **Cold-Boot Touch Reset Ordering**: Because `GPIO48` holds the touch controller in reset until driven HIGH, probing the I2C bus before pulsing `CTP_RST` LOW -> HIGH will not detect `0x55`. Firmware pulses `GPIO48` LOW (20 ms) -> HIGH (120 ms) and triggers `i2c_master_bus_reset()` if needed before probing `0x55`.
 4. **IO42 Signal Name**: The IO table erroneously lists `IO42` as LCD command/data (`DC`). In QSPI mode there is no `DC` pin; the schematic wires `IO42` to `QD1` pin 8 (`LCD_TE`).
@@ -75,7 +77,8 @@
 7. **ST77922 MADCTL Rotation & 4-Pixel QSPI Rounding**:
    - Probed on this physical ES3C35P unit: the ST77922 silicon ignores `MADCTL.MV` (hardware X/Y swap) while honoring `MADCTL.MY`, which caused hardware `swap_xy=true, mirror_y=true` to render upside-down in portrait.
    - Therefore firmware keeps the panel in native `320x480` portrait (`MADCTL=0x00`, `supports_madctl_mv=0`, `esp_lcd_panel_mirror(false, false)`) and enables `esp_lvgl_port` software rotation (`sw_rotate=true`) with `lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_270)` for crisp `480x320` landscape.
-   - LVGL v9 `indev_pointer_proc()` automatically transforms raw native `320x480` portrait touch coordinates for `LV_DISPLAY_ROTATION_270`, so `es3c35p_touch.c` reports raw `0..319` / `0..479` coordinates directly.
+   - LVGL v9 `indev_pointer_proc()` automatically transforms raw native `320x480` portrait touch coordinates for the active orientation, so `es3c35p_touch.c` reports raw `0..319` / `0..479` coordinates directly.
+   - The saved landscape flip uses rotation 90. Map can also use native 0 and 180 portrait modes. The rounder clips to the current logical width and height. Physical checks in all directions are pending.
    - QSPI pixel writes require `x1, x2, y1, y2` aligned to multiples of 4 (`x1 & ~3`, `((x2 + 4) & ~3) - 1`), enforced via `disp_cfg.rounder_cb`.
 8. **Shared I2C Bus (`GPIO38/39`)**: Touch (`0x55`), ES8311 (`0x18`), and `P4` expansion share `I2C_NUM_0`. Firmware creates exactly one `i2c_master_bus_handle_t` in `es3c35p_board.c` and passes it to touch and audio drivers.
 9. **Audio Amplifier Polarity**: SC8002B pin 1 is active-LOW `SHUTDOWN` (pulled high by `R26` 10K). Enable speaker output by driving `GPIO1` LOW (`pa_reverted = true`).

@@ -1,34 +1,31 @@
-# NEXA ONE Firmware (`v0.7.0`) — ES3C35P (ESP32-S3)
+# NEXA ONE firmware · ES3C35P
 
-Standalone + Radxa Companion firmware, LVGL v9.3.0 UI, Core C modules, Host unit tests, and SDL2 Desktop Simulator for the **LCDWiki 3.5" ESP32-S3 Display (`ES3C35P`)** (`480x320` ST77922 QSPI + FT6336U touch + ES8311/SC8002B audio + microSD + Wi-Fi + BLE 5.0).
+Standalone ESP32-S3 touchscreen firmware, a portable C core and an LVGL simulator. The [Radxa companion](https://github.com/hphun9/nexa-one-radxa) provides the optional Linux backend over USB Serial/JTAG.
 
-Companion Radxa daemon repository: **https://github.com/hphun9/nexa-one-radxa**
+## Vietnam map and rotation
 
-## Highlights
-- **Standalone Offline Suite**: Clock/Alarm/Stopwatch, Focus Pomodoro, Calculator, microSD File Manager (with delete & clean-SD), ES8311 Audio Recorder & WAV Player, Wi-Fi Tools (`STA`/`SoftAP`/Channel Analyzer/Ping), BLE 5.0 Scanner & Beacon (`NimBLE`, lazy-OFF at boot), Torch & RGB LED, Serial UART0, GPIO/ADC, Mini Games (`Snake`, `2048`), Weather, IoT Hub (`MQTT`/`HA`), and Cloud Voice AI.
-- **Full Mode (USB-Serial/JTAG -> Radxa Zero 3W)**:
-  - **Live Telemetry & Power Control** (`Mon` tab)
-  - **Onboard Mic Voice STT + Codex AI** (`AI` tab & `Voice AI` screen): records 16 kHz PCM into OPI PSRAM (no microSD needed), streams to Radxa `faster-whisper` (VI/EN), supports Read-Only (`RO`) and `Agent` (`workspace-write`) modes, streaming progress, `Stop` cancel, and multi-turn history
-  - **Termius-Style Bash PTY Terminal** (`Term` tab) with split-screen keyboard & extra-key toolbar
-  - **Radxa Wi-Fi (`nmcli`) & Bluetooth (`bluetoothctl`) Manager** (`Net` tab)
-  - **Tasks/Services/Projects & File Browser** (`Task` & `File` tabs)
+Open **Map → Places** to browse 75 locations. Tap a label to center the map, drag to explore, zoom from 1× to 16× and tap **Fit** to return to the overview. Data lives in the firmware. No Wi-Fi, SD card, GPS or Radxa is needed. This is a regional overview without street routing or live location.
 
-## Build & Verify
+![Offline map](docs/screenshots/map.png)
+
+**Settings → Rotate 180 deg** saves a reversed landscape orientation for the whole UI. The circular arrow inside Map cycles through all four directions. Home restores your saved landscape setting. See the [map controls, portrait preview and sources](docs/offline-map.md) and [data license](docs/map-license.txt).
+
+## Development
+
+Keep the two repositories side by side. The [Phase 0 and Phase 1 guide](docs/bring-up.md) covers compatibility, wiring, toolchains, headless tests, deployment and acceptance checks. Run the following from this checkout with LVGL installed at `.toolchain/src/lvgl` or `LVGL_SRC_DIR`.
+
 ```bash
-# 1. Host Core C unit tests (11 suites)
 ./scripts/run_tests.sh
-
-# 2. Desktop LVGL Simulator + Headless Screenshots
-./scripts/build_sim.sh
-./simulator/build/nexa_sim --smoke-gui
-
-# 3. ESP32-S3 Firmware (ESP-IDF v5.4.x)
-./scripts/build_firmware.sh
-./scripts/package_dist.sh
-
-# 4. Flash ES3C35P (MUST use DIO flash mode on ES3C35P, never QIO)
-esptool.py --chip esp32s3 -p /dev/ttyACM0 -b 460800 \
-  --before default_reset --after hard_reset write_flash \
-  --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x0 dist/standard/nexa-one-standard-v0.7.0-es3c35p-merged.bin
+NEXA_HEADLESS=ON ./scripts/build_sim.sh
+OUT="$(mktemp -d)"
+./simulator/build/nexa_sim --test-map "$OUT"
+python3 tests/test_link.py
 ```
+
+For desktop development with SDL2 use `./scripts/build_sim.sh` and `./simulator/build/nexa_sim`. For the ESP32-S3 build use ESP-IDF v5.4.5, LVGL v9.3.0 and `./scripts/build_firmware.sh`. Review the [board pinout](docs/board.md) and [mandatory backup and recovery procedure](docs/backup-and-flash.md) before flashing. Historical [v0.7.0 test results](docs/test-report.md) describe an earlier revision.
+
+## Existing applications
+
+- Standalone tools include clock, alarm, focus timer, calculator, file browser, recorder, WAV player, torch, GPIO, serial tools, BLE and games. Weather and cloud functions require a network.
+- **Radxa → Mon** shows live CPU, RAM, temperature, disk and link status. The [v1 protocol](docs/protocol.md) describes reconnects, error handling and local power confirmation.
+- The companion also supports AI, network management, task and file views. Production firmware omits the shell controls. The historical terminal demo is confined to the simulator's mock HAL.
