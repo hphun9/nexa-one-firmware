@@ -898,7 +898,6 @@ static void rebuild_net_list(nexa_ui_app_t *app, radxa_ctx_t *ctx, const nexa_ra
 
 /* ---- Dynamic List Builders ---- */
 static void rebuild_tasks_list(nexa_ui_app_t *app, radxa_ctx_t *ctx, const nexa_radxa_full_t *rf, const nexa_palette_t *pal) {
-    (void)app;
     if (!ctx->tasks_box) return;
     lv_obj_clean(ctx->tasks_box);
     ctx->row_count = 0;
@@ -967,14 +966,16 @@ static void rebuild_tasks_list(nexa_ui_app_t *app, radxa_ctx_t *ctx, const nexa_
                 lv_obj_set_style_text_font(lbr, &lv_font_montserrat_12, 0);
                 lv_obj_set_style_text_color(lbr, pal->accent, 0);
 
-                lv_obj_t *bt = lv_button_create(row);
-                lv_obj_set_size(bt, 54, 26);
-                nexa_theme_apply_btn(bt, pal, pal->surface, pal->text);
-                lv_obj_add_event_cb(bt, on_proj_term, LV_EVENT_CLICKED, &ctx->row_binds[idx]);
-                lv_obj_t *lt = lv_label_create(bt);
-                lv_label_set_text(lt, "Term");
-                lv_obj_set_style_text_font(lt, &lv_font_montserrat_12, 0);
-                lv_obj_center(lt);
+                if (app->hal->radxa_term_exec) {
+                    lv_obj_t *bt = lv_button_create(row);
+                    lv_obj_set_size(bt, 54, 26);
+                    nexa_theme_apply_btn(bt, pal, pal->surface, pal->text);
+                    lv_obj_add_event_cb(bt, on_proj_term, LV_EVENT_CLICKED, &ctx->row_binds[idx]);
+                    lv_obj_t *lt = lv_label_create(bt);
+                    lv_label_set_text(lt, "Term");
+                    lv_obj_set_style_text_font(lt, &lv_font_montserrat_12, 0);
+                    lv_obj_center(lt);
+                }
 
                 lv_obj_t *bf = lv_button_create(row);
                 lv_obj_set_size(bf, 54, 26);
@@ -1887,7 +1888,9 @@ void nexa_screen_radxa_build(nexa_ui_app_t *app) {
     radxa_ctx_t *ctx = (radxa_ctx_t *)calloc(1, sizeof(radxa_ctx_t));
     ctx->app = app;
     ctx->last_online = -1;
-    if (app->radxa_tab >= RADXA_TAB_COUNT) app->radxa_tab = 0;
+    /* The mock HAL still exercises the historical terminal UI offline. */
+    if (app->radxa_tab >= RADXA_TAB_COUNT || (app->radxa_tab == 2 && !app->hal->radxa_term_exec))
+        app->radxa_tab = 0;
     app->screen_ctx = ctx;
 
     lv_obj_t *root = app->content_area;
@@ -1918,6 +1921,7 @@ void nexa_screen_radxa_build(nexa_ui_app_t *app) {
         lv_label_set_text(tl, TAB_NAMES[i]);
         lv_obj_set_style_text_font(tl, &lv_font_montserrat_12, 0);
         lv_obj_center(tl);
+        if (i == 2 && !app->hal->radxa_term_exec) lv_obj_add_flag(tb, LV_OBJ_FLAG_HIDDEN);
         ctx->tab_btns[i] = tb;
         ctx->tab_lbls[i] = tl;
     }

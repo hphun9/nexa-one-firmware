@@ -49,11 +49,6 @@ typedef enum {
     RX_REQ_POWER,
     RX_REQ_AI,
     RX_REQ_AI_CANCEL,
-    RX_REQ_TERM,
-    RX_REQ_TERM_INPUT,
-    RX_REQ_TERM_INT,
-    RX_REQ_TERM_CLEAR,
-    RX_REQ_TERM_SYNC,
     RX_REQ_WIFI_SCAN,
     RX_REQ_WIFI_CONNECT,
     RX_REQ_WIFI_DISC,
@@ -227,48 +222,6 @@ nexa_err_t nexa_esp_radxa_ai_send_voice(const char *lang, bool agent_mode) {
     return NEXA_OK;
 }
 
-nexa_err_t nexa_esp_radxa_term_exec(const char *cmd) {
-    if (!cmd || cmd[0] == '\0') return NEXA_ERR_INVALID_ARG;
-    nexa_err_t err = enqueue_rx_req(RX_REQ_TERM, false, cmd, NULL);
-    if (err == NEXA_OK && s_rx_mux) {
-        xSemaphoreTake(s_rx_mux, portMAX_DELAY);
-        s_rx_telem.term_busy = true;
-        if (s_rx_full) {
-            s_rx_full->term_busy = true;
-            snprintf(s_rx_full->term_last_cmd, sizeof(s_rx_full->term_last_cmd), "%s", cmd);
-        }
-        xSemaphoreGive(s_rx_mux);
-    }
-    return err;
-}
-
-nexa_err_t nexa_esp_radxa_term_input(const char *data) {
-    if (!data || data[0] == '\0') return NEXA_ERR_INVALID_ARG;
-    return enqueue_rx_req(RX_REQ_TERM_INPUT, false, data, NULL);
-}
-
-nexa_err_t nexa_esp_radxa_term_interrupt(void) {
-    return enqueue_rx_req(RX_REQ_TERM_INT, false, NULL, NULL);
-}
-
-nexa_err_t nexa_esp_radxa_term_clear(void) {
-    nexa_err_t err = enqueue_rx_req(RX_REQ_TERM_CLEAR, false, NULL, NULL);
-    if (err == NEXA_OK && s_rx_mux) {
-        xSemaphoreTake(s_rx_mux, portMAX_DELAY);
-        if (s_rx_full) {
-            s_rx_full->term_out[0] = '\0';
-            s_rx_full->term_last_cmd[0] = '\0';
-            s_rx_full->term_seq++;
-        }
-        xSemaphoreGive(s_rx_mux);
-    }
-    return err;
-}
-
-nexa_err_t nexa_esp_radxa_term_sync(void) {
-    return enqueue_rx_req(RX_REQ_TERM_SYNC, false, NULL, NULL);
-}
-
 nexa_err_t nexa_esp_radxa_wifi_scan(void) {
     return enqueue_rx_req(RX_REQ_WIFI_SCAN, false, NULL, NULL);
 }
@@ -346,6 +299,7 @@ static void radxa_link_task(void *arg) {
     }
 
     size_t pos = 0;
+    bool dropping = false;
     uint32_t seq_id = 1;
     uint64_t last_tx_ms = 0;
 
@@ -354,6 +308,7 @@ static void radxa_link_task(void *arg) {
 
         if (!usb_serial_jtag_is_connected()) {
             pos = 0;
+            dropping = false;
             if (s_rx_mux) xSemaphoreTake(s_rx_mux, portMAX_DELAY);
             nexa_radxa_check_timeout(&s_rx_telem, now_ms, 3500U);
             if (s_rx_mux) xSemaphoreGive(s_rx_mux);
@@ -369,6 +324,11 @@ static void radxa_link_task(void *arg) {
             for (int i = 0; i < nread; i++) {
                 uint8_t ch = rxchunk[i];
                 if (ch == '\r' || ch == '\n') {
+                    if (dropping) {
+                        dropping = false;
+                        pos = 0;
+                        continue;
+                    }
                     if (pos > 0) {
                         line[pos] = '\0';
                         pos = 0;
@@ -378,15 +338,6 @@ static void radxa_link_task(void *arg) {
                                 line, (uint64_t)(esp_timer_get_time() / 1000LL),
                                 &s_rx_telem, s_rx_full);
                             if (s_rx_mux) xSemaphoreGive(s_rx_mux);
-                        } else if (strcmp(line, "NEXA_CMD:FORMAT_SD") == 0) {
-                            nexa_err_t err = s_hal.sd_clean_all ? s_hal.sd_clean_all(s_hal.ctx, NULL) : NEXA_ERR_UNAVAILABLE;
-                            nexa_sd_info_t info = {0};
-                            if (s_hal.sd_stat_info) (void)s_hal.sd_stat_info(s_hal.ctx, &info);
-                            int rn = (err == NEXA_OK)
-                                ? snprintf(txbuf, 1024, "NEXA_RESP:FORMAT_SD_OK free=%uMB total=%uMB\n",
-                                           (unsigned)info.free_mb, (unsigned)info.total_mb)
-                                : snprintf(txbuf, 1024, "NEXA_RESP:FORMAT_SD_ERR code=%d\n", (int)err);
-                            if (rn > 0) usj_write_bytes(txbuf, (size_t)rn);
                         } else if (strcmp(line, "NEXA_CMD:SD_LIST") == 0) {
                             nexa_dir_entry_t *ents = (nexa_dir_entry_t *)calloc(16, sizeof(nexa_dir_entry_t));
                             size_t cnt = 0;
@@ -404,6 +355,9 @@ static void radxa_link_task(void *arg) {
                     }
                 } else if (pos + 1 < 4096U) {
                     line[pos++] = (char)ch;
+                } else {
+                    /* Never interpret a truncated command or telemetry frame. */
+                    dropping = true;
                 }
             }
             if (nread < 512) break;
@@ -438,21 +392,6 @@ static void radxa_link_task(void *arg) {
                     break;
                 case RX_REQ_AI_CANCEL:
                     flen = nexa_radxa_build_ai_cancel_req(seq_id++, txbuf, 1536);
-                    break;
-                case RX_REQ_TERM:
-                    flen = nexa_radxa_build_term_req(seq_id++, req.arg1, txbuf, 1024);
-                    break;
-                case RX_REQ_TERM_INPUT:
-                    flen = nexa_radxa_build_term_input_req(seq_id++, req.arg1, txbuf, 1024);
-                    break;
-                case RX_REQ_TERM_INT:
-                    flen = nexa_radxa_build_term_interrupt_req(seq_id++, txbuf, 1024);
-                    break;
-                case RX_REQ_TERM_CLEAR:
-                    flen = nexa_radxa_build_term_clear_req(seq_id++, txbuf, 1024);
-                    break;
-                case RX_REQ_TERM_SYNC:
-                    flen = nexa_radxa_build_term_sync_req(seq_id++, txbuf, 1024);
                     break;
                 case RX_REQ_WIFI_SCAN:
                     flen = nexa_radxa_build_net_wifi_scan_req(seq_id++, txbuf, 1024);
@@ -571,11 +510,11 @@ static void radxa_link_task(void *arg) {
 
 void app_main(void) {
     esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
+    if (ret != ESP_OK) {
+        /* A full or newer partition may contain user data. Leave it intact.
+         * The HAL already tolerates nvs_open failing and uses RAM defaults. */
+        ESP_LOGE(TAG, "NVS unavailable (%s), keeping existing data", esp_err_to_name(ret));
     }
-    ESP_ERROR_CHECK(ret);
 
     i2c_master_bus_handle_t i2c_bus = NULL;
     ESP_ERROR_CHECK(es3c35p_board_init_i2c(&i2c_bus));

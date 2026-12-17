@@ -622,11 +622,6 @@ extern nexa_err_t nexa_esp_radxa_ai_ask(const char *prompt, bool new_chat);
 extern nexa_err_t nexa_esp_radxa_ai_ask_mode(const char *prompt, bool new_chat, bool agent_mode);
 extern nexa_err_t nexa_esp_radxa_ai_cancel(void);
 extern nexa_err_t nexa_esp_radxa_ai_send_voice(const char *lang, bool agent_mode);
-extern nexa_err_t nexa_esp_radxa_term_exec(const char *cmd);
-extern nexa_err_t nexa_esp_radxa_term_input(const char *data);
-extern nexa_err_t nexa_esp_radxa_term_interrupt(void);
-extern nexa_err_t nexa_esp_radxa_term_clear(void);
-extern nexa_err_t nexa_esp_radxa_term_sync(void);
 extern nexa_err_t nexa_esp_radxa_wifi_scan(void);
 extern nexa_err_t nexa_esp_radxa_wifi_connect(const char *ssid, const char *password);
 extern nexa_err_t nexa_esp_radxa_wifi_disconnect(void);
@@ -698,11 +693,6 @@ static nexa_err_t esp_radxa_ai_voice_fn(void *ctx, const char *l, bool a) {
     (void)ctx;
     return nexa_esp_radxa_ai_send_voice(l, a);
 }
-static nexa_err_t esp_radxa_term_exec_fn(void *ctx, const char *c) { (void)ctx; return nexa_esp_radxa_term_exec(c); }
-static nexa_err_t esp_radxa_term_input_fn(void *ctx, const char *d) { (void)ctx; return nexa_esp_radxa_term_input(d); }
-static nexa_err_t esp_radxa_term_int_fn(void *ctx) { (void)ctx; return nexa_esp_radxa_term_interrupt(); }
-static nexa_err_t esp_radxa_term_clear_fn(void *ctx) { (void)ctx; return nexa_esp_radxa_term_clear(); }
-static nexa_err_t esp_radxa_term_sync_fn(void *ctx) { (void)ctx; return nexa_esp_radxa_term_sync(); }
 static nexa_err_t esp_radxa_wifi_scan_fn(void *ctx) { (void)ctx; return nexa_esp_radxa_wifi_scan(); }
 static nexa_err_t esp_radxa_wifi_conn_fn(void *ctx, const char *s, const char *p) { (void)ctx; return nexa_esp_radxa_wifi_connect(s, p); }
 static nexa_err_t esp_radxa_wifi_disc_fn(void *ctx) { (void)ctx; return nexa_esp_radxa_wifi_disconnect(); }
@@ -809,11 +799,6 @@ void nexa_esp_hal_init(nexa_hal_t *hal) {
     hal->radxa_ai_ask_mode = esp_radxa_ai_ask_mode_fn;
     hal->radxa_ai_cancel = esp_radxa_ai_cancel_fn;
     hal->radxa_ai_send_voice = esp_radxa_ai_voice_fn;
-    hal->radxa_term_exec = esp_radxa_term_exec_fn;
-    hal->radxa_term_input = esp_radxa_term_input_fn;
-    hal->radxa_term_interrupt = esp_radxa_term_int_fn;
-    hal->radxa_term_clear = esp_radxa_term_clear_fn;
-    hal->radxa_term_sync = esp_radxa_term_sync_fn;
     hal->radxa_wifi_scan = esp_radxa_wifi_scan_fn;
     hal->radxa_wifi_connect = esp_radxa_wifi_conn_fn;
     hal->radxa_wifi_disconnect = esp_radxa_wifi_disc_fn;
