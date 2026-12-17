@@ -98,7 +98,7 @@ For an existing ESP-IDF install start at the export command. Check the generated
 
 ## 4. Deploy and validate
 
-1. Follow [backup and recovery](backup-and-flash.md) before changing flash. No board write was performed during this update.
+1. Follow [backup and recovery](backup-and-flash.md) before changing flash. The application updater is intended for an existing NEXA installation with a matching partition table.
 2. Power the display without a Linux service, Wi-Fi or card. Open Map, select Ha Noi, zoom, drag, tap Fit and rotate through all four orientations. Verify Home restores the chosen landscape direction. Check **Device → Touch Alignment** and the saved flip after a cold boot.
 3. Connect the host as shown above and start the [Radxa companion](https://github.com/hphun9/nexa-one-radxa/blob/develop/README.md) using the verified serial. Check CPU, RAM, temperature if available, disk and network under **Radxa → Mon**. Compare with a fresh `python3 -c 'from radxa_daemon.system_ops import sample_status; print(sample_status())'` in the companion environment. Ignore the first CPU sample until sampling is primed.
 4. Stop just the daemon. After more than 3.5 seconds verify **RADXA OFFLINE**, touch response, Home and the local map. Restart the daemon and confirm the numbers return without resetting the display. Repeat at least twice. Check the serial reconnect separately only if the display remains safely powered.
@@ -106,4 +106,13 @@ For an existing ESP-IDF install start at the export command. Check the generated
 
 ## Verification record for the map update
 
-The host ran all 12 C suites, 10 Python tests, the two-session pseudo-terminal test, the headless map interaction test and the simulator screenshot sweep. The headless build used cached LVGL 9.2.2. Xtensa GCC 14.2 compiled the changed portable core and UI translation units against the simulator headers. Target dependencies remain locked to LVGL 9.3.0. The full IDF checkout was unavailable, so there is no verified firmware binary or new hardware test result.
+The host passed all 12 C suites, 10 daemon tests, 6 simulated updater tests, the two-session pseudo-terminal test, the headless map interaction test and the simulator screenshot sweep. The headless build used LVGL 9.2.2.
+
+On 2026-12-17 the Radxa built and deployed firmware commit `54932ad` with ESP-IDF v5.4.5, Xtensa GCC 14.2.0 and LVGL 9.3.0. The companion ran commit `8b335be`.
+
+- USB Serial/JTAG reported an ESP32-S3 revision v0.2 with 8 MB embedded PSRAM and 16 MiB flash. The chip revision does not identify the PCB revision.
+- Two full readbacks of the existing NEXA installation matched byte for byte. Both private copies passed SHA-256 verification. The installed partition table matched the build.
+- The updater wrote 2,131,008 bytes at `0x10000` and left the bootloader and partition table in place. Both the write check and a separate `verify_flash` passed. The application SHA-256 was `b19d66084925355d4176d397a9071381e1ce13d5a518e24a5da71b97ddf0f5c7`.
+- After reset the daemon logged a v1 handshake and telemetry for CPU, RAM, temperature, disk and network. Two six-second daemon outages left USB enumerated. Telemetry resumed within two seconds of each service restart without a manual board reset.
+
+The USB results do not verify pixels or touch. Physical map navigation, rotation, touch alignment and the visible offline state still need on-device checks.
