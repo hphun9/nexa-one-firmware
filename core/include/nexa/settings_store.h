@@ -15,6 +15,7 @@ typedef struct {
     uint8_t brightness_pct;      /* 20..100 */
     uint8_t volume_pct;          /* 0..100 */
     bool audio_muted;
+    bool flip_screen;            /* Reverse landscape orientation */
     nexa_op_mode_t op_mode;      /* Standalone / Full Radxa / Desktop HDMI */
     uint8_t radxa_transport;     /* 0 = USB Serial, 1 = UART0 GPIO43/44 */
     uint8_t avatar_style;        /* 0 = Auto (Orb in Full Mode), 1 = Pixel, 2 = Orb */

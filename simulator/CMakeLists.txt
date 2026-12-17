@@ -11,6 +11,10 @@ if(NOT DEFINED SDL2_PREFIX)
     set(SDL2_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/../.toolchain/sdl2")
 endif()
 
+option(NEXA_HEADLESS "Build screenshot and input tests without the SDL2 development files" OFF)
+if(NEXA_HEADLESS)
+    add_compile_definitions(NEXA_HEADLESS=1)
+endif()
 set(LV_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE PATH "" FORCE)
 set(LV_CONF_INCLUDE_SIMPLE ON CACHE BOOL "" FORCE)
 add_definitions(-DLV_CONF_INCLUDE_SIMPLE)
@@ -38,15 +42,22 @@ target_include_directories(nexa_sim PRIVATE
 
 target_compile_options(nexa_sim PRIVATE -Wall -Wextra)
 
-find_library(SDL2_LIB NAMES SDL2 PATHS "${SDL2_PREFIX}/lib" NO_DEFAULT_PATH REQUIRED)
+if(NOT NEXA_HEADLESS)
+    find_library(SDL2_LIB NAMES SDL2 HINTS "${SDL2_PREFIX}/lib" REQUIRED)
+    find_path(SDL2_INCLUDE_DIR SDL.h HINTS "${SDL2_PREFIX}/include/SDL2" PATH_SUFFIXES SDL2 REQUIRED)
+    target_include_directories(lvgl PUBLIC "${SDL2_INCLUDE_DIR}")
+endif()
 find_package(ZLIB REQUIRED)
 
 target_link_libraries(nexa_sim PRIVATE
     lvgl
-    "${SDL2_LIB}"
     ZLIB::ZLIB
     m
 )
+
+if(NOT NEXA_HEADLESS)
+    target_link_libraries(nexa_sim PRIVATE "${SDL2_LIB}")
+endif()
 
 if(APPLE)
     set_target_properties(nexa_sim PROPERTIES

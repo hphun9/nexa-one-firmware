@@ -56,6 +56,7 @@ typedef struct {
 
     nexa_screen_id_t current_screen;
     nexa_screen_id_t prev_screen;
+    lv_display_rotation_t base_rotation;
 
     /* Shared persistent chrome */
     lv_obj_t *root_scr;
@@ -134,12 +135,14 @@ void nexa_ui_navigate_radxa(nexa_ui_app_t *app, uint8_t tab);
 void nexa_ui_navigate_radxa_net_bt(nexa_ui_app_t *app);
 void nexa_ui_set_back_override(nexa_ui_app_t *app, bool (*cb)(void *app_ptr));
 void nexa_ui_save_rules(nexa_ui_app_t *app);
+void nexa_ui_rotate(nexa_ui_app_t *app, unsigned quarter_turns);
 void nexa_ui_refresh_theme(nexa_ui_app_t *app);
 void nexa_ui_set_label_if_changed(lv_obj_t *lbl, const char *txt);
 void nexa_ui_on_touch_activity(nexa_ui_app_t *app, bool pressed);
 void nexa_ui_tick(nexa_ui_app_t *app);
 
 /* Individual screens (built inside app->content_area) */
+void nexa_screen_map_build(nexa_ui_app_t *app);
 void nexa_screen_boot_build(nexa_ui_app_t *app);
 void nexa_screen_launcher_build(nexa_ui_app_t *app);
 void nexa_screen_focus_build(nexa_ui_app_t *app);

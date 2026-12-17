@@ -8,6 +8,7 @@ typedef struct {
     lv_obj_t *lbl_bright;
     lv_obj_t *lbl_vol;
     lv_obj_t *lbl_mute;
+    lv_obj_t *lbl_rotation;
 } settings_ctx_t;
 
 static const char *theme_name(nexa_theme_id_t t) {
@@ -21,6 +22,20 @@ static const char *theme_name(nexa_theme_id_t t) {
 
 static void save_now(nexa_ui_app_t *app) {
     (void)nexa_settings_save(app->hal, &app->settings);
+}
+
+static const char *rotation_label(bool flipped) {
+    return flipped ? LV_SYMBOL_REFRESH "  Rotate to 0 deg" : LV_SYMBOL_REFRESH "  Rotate 180 deg";
+}
+
+static void on_rotate(lv_event_t *e) {
+    nexa_ui_app_t *app = lv_event_get_user_data(e);
+    settings_ctx_t *ctx = app->screen_ctx;
+    app->settings.flip_screen = !app->settings.flip_screen;
+    nexa_ui_rotate(app, 0);
+    nexa_err_t result = nexa_settings_save(app->hal, &app->settings);
+    lv_label_set_text(ctx->lbl_rotation, result == NEXA_OK
+        ? rotation_label(app->settings.flip_screen) : "Rotate (not saved)");
 }
 
 static void on_cycle_theme(lv_event_t *e) {
@@ -262,7 +277,7 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
                              ? app->hal->backend.get_status_label(app->hal->ctx)
                              : "Full Mode - Disconnected";
     lv_obj_t *be_box = lv_obj_create(right);
-    lv_obj_set_pos(be_box, 2, 86);
+    lv_obj_set_pos(be_box, 2, 72);
     lv_obj_set_size(be_box, 164, 58);
     nexa_theme_apply_card(be_box, pal, false);
     lv_obj_remove_flag(be_box, LV_OBJ_FLAG_SCROLLABLE);
@@ -275,12 +290,15 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_color(lbe, pal->warn, 0);
     lv_obj_center(lbe);
 
-    lv_obj_t *lnvs = lv_label_create(right);
-    lv_label_set_text(lnvs, "Settings persist to NVS.\nWake tap does not click.");
-    lv_obj_set_width(lnvs, 164);
-    lv_obj_set_pos(lnvs, 2, 148);
-    lv_obj_set_style_text_font(lnvs, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(lnvs, pal->text_muted, 0);
+    lv_obj_t *rotate = lv_button_create(right);
+    lv_obj_set_pos(rotate, 2, 137);
+    lv_obj_set_size(rotate, 164, 40);
+    nexa_theme_apply_btn(rotate, pal, pal->accent_dim, pal->accent);
+    lv_obj_add_event_cb(rotate, on_rotate, LV_EVENT_CLICKED, app);
+    ctx->lbl_rotation = lv_label_create(rotate);
+    lv_label_set_text(ctx->lbl_rotation, rotation_label(app->settings.flip_screen));
+    lv_obj_set_style_text_font(ctx->lbl_rotation, &lv_font_montserrat_12, 0);
+    lv_obj_center(ctx->lbl_rotation);
 
     lv_obj_t *btn_radxa = lv_button_create(right);
     lv_obj_set_pos(btn_radxa, 2, 184);

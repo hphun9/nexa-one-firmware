@@ -144,9 +144,9 @@ static const st77922_lcd_init_cmd_t s_es3c35p_init_cmds[] = {
 
 /*
  * ST77922 QSPI requires CASET/RASET window coordinates aligned to 4 pixels.
- * Note: lvgl_port invokes rounder_cb on LVGL logical coordinates (480x320)
- * before lvgl_port_rotate_area() transforms to physical 320x480; since both
- * 480 and 320 are multiples of 4, 4-px alignment is preserved after 270 deg rotation.
+ * Note: lvgl_port invokes rounder_cb on LVGL logical coordinates
+ * before lvgl_port_rotate_area() transforms to physical 320x480. Both
+ * dimensions are multiples of four in every orientation.
  */
 static void st77922_rounder_cb(lv_area_t *area) {
     if (!area) return;
@@ -156,8 +156,10 @@ static void st77922_rounder_cb(lv_area_t *area) {
     area->x2 = ((area->x2 + 4) & ~3) - 1;
     area->y2 = ((area->y2 + 4) & ~3) - 1;
 
-    if (area->x2 >= ES3C35P_LCD_H_RES) area->x2 = ES3C35P_LCD_H_RES - 1;
-    if (area->y2 >= ES3C35P_LCD_V_RES) area->y2 = ES3C35P_LCD_V_RES - 1;
+    const int w = lv_display_get_horizontal_resolution(NULL);
+    const int h = lv_display_get_vertical_resolution(NULL);
+    if (area->x2 >= w) area->x2 = w - 1;
+    if (area->y2 >= h) area->y2 = h - 1;
 }
 
 static void init_backlight_pwm(void) {

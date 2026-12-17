@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 add_executable(nexa_core_tests
     test_nexa_core.c
+    ../core/src/vietnam_map.c
     ../core/src/focus_timer.c
     ../core/src/calc_engine.c
     ../core/src/settings_store.c

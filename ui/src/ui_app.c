@@ -104,17 +104,17 @@ static void update_status_bar(nexa_ui_app_t *app) {
     const nexa_palette_t *pal = nexa_theme_palette(app->settings.theme);
     bool force = (!app->sb_inited || app->sb_theme != app->settings.theme);
 
-    if (app->current_screen == NEXA_SCREEN_BOOT) {
-        if (force || app->sb_screen != NEXA_SCREEN_BOOT) {
+    if (app->current_screen == NEXA_SCREEN_BOOT || app->current_screen == NEXA_SCREEN_MAP) {
+        if (force || app->sb_screen != app->current_screen) {
             lv_obj_add_flag(app->status_bar, LV_OBJ_FLAG_HIDDEN);
-            app->sb_screen = NEXA_SCREEN_BOOT;
+            app->sb_screen = app->current_screen;
             app->sb_theme = app->settings.theme;
             app->sb_inited = true;
         }
         return;
     }
 
-    if (force || app->sb_screen == NEXA_SCREEN_BOOT) {
+    if (force || app->sb_screen == NEXA_SCREEN_BOOT || app->sb_screen == NEXA_SCREEN_MAP) {
         lv_obj_clear_flag(app->status_bar, LV_OBJ_FLAG_HIDDEN);
         force = true;
     }
@@ -351,12 +351,23 @@ void nexa_ui_refresh_theme(nexa_ui_app_t *app) {
     app->sb_inited = false;
 }
 
+/* The board starts at 270 degrees and the simulator at 0. Leave raw
+ * input to LVGL so the panel and touch use exactly one transform. */
+void nexa_ui_rotate(nexa_ui_app_t *app, unsigned quarter_turns) {
+    lv_display_t *disp = lv_display_get_default();
+    unsigned rotation = app->base_rotation + (app->settings.flip_screen ? 2U : 0U) + quarter_turns;
+    lv_display_rotation_t target = (lv_display_rotation_t)(rotation % 4U);
+    if (lv_display_get_rotation(disp) != target) lv_display_set_rotation(disp, target);
+}
+
 void nexa_ui_init(nexa_ui_app_t *app, const nexa_hal_t *hal) {
     if (!app || !hal) return;
     *app = (nexa_ui_app_t){0};
     app->hal = hal;
 
     nexa_settings_load(hal, &app->settings);
+    app->base_rotation = lv_display_get_rotation(lv_display_get_default());
+    nexa_ui_rotate(app, 0);
     nexa_focus_init(&app->focus);
     nexa_calc_init(&app->calc);
     nexa_fb_init(&app->fb);
@@ -511,7 +522,7 @@ void nexa_ui_init(nexa_ui_app_t *app, const nexa_hal_t *hal) {
     /* Sleep curtain overlay */
     app->sleep_overlay = lv_obj_create(app->root_scr);
     lv_obj_remove_style_all(app->sleep_overlay);
-    lv_obj_set_size(app->sleep_overlay, NEXA_SCREEN_WIDTH, NEXA_SCREEN_HEIGHT);
+    lv_obj_set_size(app->sleep_overlay, lv_pct(100), lv_pct(100));
     lv_obj_set_pos(app->sleep_overlay, 0, 0);
     lv_obj_set_style_bg_color(app->sleep_overlay, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(app->sleep_overlay, LV_OPA_COVER, 0);
@@ -575,16 +586,15 @@ void nexa_ui_navigate(nexa_ui_app_t *app, nexa_screen_id_t screen) {
     if (!app || !app->content_area) return;
 
     app->back_override_cb = NULL;
-    if (app->screen_ctx) {
-        free(app->screen_ctx);
-        app->screen_ctx = NULL;
-    }
     lv_obj_clean(app->content_area);
+    free(app->screen_ctx);
+    app->screen_ctx = NULL;
+    if (app->current_screen == NEXA_SCREEN_MAP) nexa_ui_rotate(app, 0);
 
     app->prev_screen = app->current_screen;
     app->current_screen = screen;
 
-    if (screen == NEXA_SCREEN_BOOT) {
+    if (screen == NEXA_SCREEN_BOOT || screen == NEXA_SCREEN_MAP) {
         lv_obj_set_size(app->content_area, NEXA_SCREEN_WIDTH, NEXA_SCREEN_HEIGHT);
         lv_obj_set_pos(app->content_area, 0, 0);
     } else {
@@ -593,6 +603,7 @@ void nexa_ui_navigate(nexa_ui_app_t *app, nexa_screen_id_t screen) {
     }
 
     switch (screen) {
+        case NEXA_SCREEN_MAP:        nexa_screen_map_build(app); break;
         case NEXA_SCREEN_BOOT:       nexa_screen_boot_build(app); break;
         case NEXA_SCREEN_LAUNCHER:   nexa_screen_launcher_build(app); break;
         case NEXA_SCREEN_FOCUS:      nexa_screen_focus_build(app); break;

@@ -11,6 +11,8 @@
 #include "nexa/radxa_proto.h"
 #include "nexa/settings_store.h"
 #include "nexa/wifi_ctrl.h"
+#include "nexa/vietnam_map.h"
+#include <stdlib.h>
 
 #include <assert.h>
 #include <stdio.h>
@@ -399,6 +401,8 @@ static void test_settings_and_wake_guard(void) {
     assert(s.theme == NEXA_THEME_SLATE_CYAN);
     assert(s.screen_timeout_sec == 60);
     assert(s.brightness_pct == 85);
+    assert(!s.flip_screen);
+    s.flip_screen = true;
 
     s.theme = NEXA_THEME_TACTICAL_AMBER;
     s.screen_timeout_sec = 30;
@@ -415,14 +419,17 @@ static void test_settings_and_wake_guard(void) {
     assert(reloaded.brightness_pct == 50);
     assert(reloaded.volume_pct == 40);
     assert(reloaded.audio_muted == true);
+    assert(reloaded.flip_screen);
     assert(reloaded.avatar_style == NEXA_AVATAR_ORB);
 
     /* Out-of-range NVS values must sanitize safely */
     fake_nvs_set(&fctx, "bright_pct", 5);
     fake_nvs_set(&fctx, "timeout_s", 999);
     fake_nvs_set(&fctx, "avatar", 99);
+    fake_nvs_set(&fctx, "flip_screen", -1);
     nexa_settings_load(&hal, &reloaded);
     assert(reloaded.brightness_pct == 20);
+    assert(!reloaded.flip_screen);
     assert(reloaded.screen_timeout_sec == 60);
     assert(reloaded.avatar_style == NEXA_AVATAR_AUTO);
 
@@ -978,7 +985,52 @@ static void test_ble_ctrl_and_radxa_net(void) {
     printf("[PASS] test_ble_ctrl_and_radxa_net\n");
 }
 
+static void test_vietnam_map(void) {
+    assert(nexa_map_place_count() == 75);
+    assert(!nexa_map_place(nexa_map_place_count()));
+    for (int portrait = 0; portrait <= 1; ++portrait) {
+        nexa_map_t v = {.width = portrait ? 320 : 480, .height = portrait ? 432 : 272};
+        nexa_map_fit(&v);
+        const int count = v.width * v.height;
+        uint16_t *pixels = malloc((count + 2) * sizeof(*pixels));
+        assert(pixels);
+        pixels[0] = pixels[count+1] = 0xFFFF;
+        nexa_map_render(&v, pixels+1, 0, 1, 2, 3);
+        nexa_pixel_t inland = nexa_map_project(&v, (nexa_geo_t){21025, 105841});
+        assert(pixels[1 + inland.y * v.width + inland.x] == 2);
+        assert(pixels[1] <= 1);
+        for (size_t i = 0; i < nexa_map_place_count(); ++i) {
+            const nexa_place_t *place = nexa_map_place(i);
+            if (i) assert(strcmp(nexa_map_place(i-1)->name, place->name) < 0);
+            nexa_pixel_t pt = nexa_map_project(&v, place->point);
+            assert(pt.x >= 0 && pt.x < v.width && pt.y >= 0 && pt.y < v.height);
+            nexa_geo_t back = nexa_map_unproject(&v, pt);
+            assert(abs(back.lat - place->point.lat) < 70 && abs(back.lon - place->point.lon) < 70);
+        }
+        nexa_map_focus(&v, nexa_map_place(0)->point);
+        nexa_pixel_t pt = nexa_map_project(&v, nexa_map_place(0)->point);
+        assert(pt.x == v.width/2 && pt.y == v.height/2);
+        nexa_map_pan(&v, 32, -16);
+        nexa_pixel_t moved = nexa_map_project(&v, nexa_map_place(0)->point);
+        assert(abs(moved.x - pt.x - 32) <= 1 && abs(moved.y - pt.y + 16) <= 1);
+        nexa_map_zoom(&v, 20);
+        assert(v.zoom == NEXA_MAP_MAX_ZOOM);
+        for (int i = 0; i < 4; ++i) {
+            nexa_map_pan(&v, i & 1 ? 10000 : -10000, i & 2 ? 10000 : -10000);
+            assert(v.center.lon == (i & 1 ? 102000 : 114000));
+            assert(v.center.lat == (i & 2 ? 23500 : 8500));
+            nexa_map_render(&v, pixels+1, 0, 1, 2, 3);
+            assert(pixels[0] == 0xFFFF && pixels[count+1] == 0xFFFF);
+        }
+        nexa_map_zoom(&v, -20);
+        assert(v.zoom == 0 && v.center.lat == 15950 && v.center.lon == 108000);
+        free(pixels);
+    }
+    puts("[PASS] test_vietnam_map");
+}
+
 int main(void) {
+    test_vietnam_map();
     test_calculator();
     test_focus_timer_and_nav_persistence();
     test_settings_and_wake_guard();
@@ -990,6 +1042,6 @@ int main(void) {
     test_games_snake_and_2048();
     test_iot_rules_and_json_parser();
     test_ble_ctrl_and_radxa_net();
-    printf("ALL 11 TEST SUITES PASSED\n");
+    printf("ALL 12 TEST SUITES PASSED\n");
     return 0;
 }

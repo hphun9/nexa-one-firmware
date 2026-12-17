@@ -5,6 +5,7 @@
 #define KEY_TIMEOUT    "timeout_s"
 #define KEY_BRIGHTNESS "bright_pct"
 #define KEY_VOLUME     "vol_pct"
+#define KEY_FLIP       "flip_screen"
 #define KEY_MUTED      "muted"
 #define KEY_OP_MODE    "op_mode"
 #define KEY_RX_TRANS   "rx_trans"
@@ -19,6 +20,7 @@ void nexa_settings_defaults(nexa_settings_t *s) {
     s->brightness_pct = 85;
     s->volume_pct = 75;
     s->audio_muted = false;
+    s->flip_screen = false;
     s->op_mode = NEXA_MODE_STANDALONE;
     s->radxa_transport = 0;
     s->avatar_style = NEXA_AVATAR_AUTO;
@@ -87,6 +89,9 @@ void nexa_settings_load(const nexa_hal_t *hal, nexa_settings_t *out) {
     if (hal->nvs_get_i32(hal->ctx, KEY_AVATAR, &v) == NEXA_OK) {
         out->avatar_style = (uint8_t)v;
     }
+    if (hal->nvs_get_i32(hal->ctx, KEY_FLIP, &v) == NEXA_OK) {
+        out->flip_screen = (v == 1);
+    }
     nexa_settings_sanitize(out);
 }
 
@@ -112,6 +117,9 @@ nexa_err_t nexa_settings_save(const nexa_hal_t *hal, const nexa_settings_t *s) {
     err = hal->nvs_set_i32(hal->ctx, KEY_RX_TRANS, (int32_t)clean.radxa_transport);
     if (err != NEXA_OK) return err;
     err = hal->nvs_set_i32(hal->ctx, KEY_AVATAR, (int32_t)clean.avatar_style);
+    if (err != NEXA_OK) return err;
+
+    err = hal->nvs_set_i32(hal->ctx, KEY_FLIP, clean.flip_screen ? 1 : 0);
     if (err != NEXA_OK) return err;
 
     if (hal->nvs_commit) {

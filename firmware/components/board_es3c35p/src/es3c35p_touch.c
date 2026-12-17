@@ -49,7 +49,7 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
                 if (pts_buf[0] & POINT_VALID) {
                     int32_t x_raw = (int32_t)(((pts_buf[0] & 0x3F) << 8) | pts_buf[1]);
                     int32_t y_raw = (int32_t)(((pts_buf[2] & 0x3F) << 8) | pts_buf[3]);
-                    /* Return raw native 320x480 portrait coords; LVGL v9 auto-rotates for ROTATION_270 */
+                    /* Return raw native 320x480 portrait coords; LVGL v9 applies the current display rotation */
                     x = x_raw;
                     y = y_raw;
                     if (x < 0) x = 0;

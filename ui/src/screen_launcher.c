@@ -27,13 +27,12 @@ typedef struct {
     const char *subtitle;
 } app_tile_def_t;
 
-#define LAUNCHER_APP_COUNT 18
-
-static const app_tile_def_t APP_TILES[LAUNCHER_APP_COUNT] = {
+static const app_tile_def_t APP_TILES[] = {
     { NEXA_SCREEN_CLOCK,    LV_SYMBOL_BELL,      "Clock",     "Alarm / SW" },
     { NEXA_SCREEN_FOCUS,    LV_SYMBOL_LOOP,      "Focus",     "25/5 Timer" },
     { NEXA_SCREEN_WIFI,     LV_SYMBOL_WIFI,      "Wi-Fi",     "Net Tools" },
     { NEXA_SCREEN_BT,       LV_SYMBOL_BLUETOOTH, "Bluetooth", "BLE / Radxa" },
+    { NEXA_SCREEN_MAP,      LV_SYMBOL_GPS,      "Map",       "Vietnam" },
     { NEXA_SCREEN_WEATHER,  LV_SYMBOL_EYE_OPEN,  "Weather",   "Forecast" },
     { NEXA_SCREEN_VOICE,    LV_SYMBOL_CALL,     "Voice AI", "Cloud Bot" },
     { NEXA_SCREEN_IOT,      LV_SYMBOL_HOME,     "IoT Hub",  "MQTT / HA" },
@@ -55,6 +54,7 @@ typedef struct {
     nexa_screen_id_t target;
 } tile_bind_t;
 
+enum { LAUNCHER_APP_COUNT = sizeof(APP_TILES) / sizeof(APP_TILES[0]) };
 static tile_bind_t g_tile_binds[LAUNCHER_APP_COUNT];
 
 static void refresh_launcher_companion(nexa_ui_app_t *app);

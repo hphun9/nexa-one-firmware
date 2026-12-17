@@ -1,6 +1,6 @@
 #include "lvgl.h"
 #include "nexa_ui/ui_app.h"
-#include <SDL.h>
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -22,10 +22,11 @@ static uint32_t sim_tick_cb(void) {
 }
 
 static void headless_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+    int width = lv_display_get_horizontal_resolution(disp);
     const uint16_t *src = (const uint16_t *)px_map;
     for (int32_t y = area->y1; y <= area->y2; y++) {
         for (int32_t x = area->x1; x <= area->x2; x++) {
-            g_fb[(size_t)y * NEXA_SCREEN_WIDTH + (size_t)x] = *src++;
+            g_fb[(size_t)y * width + (size_t)x] = *src++;
         }
     }
     lv_display_flush_ready(disp);
@@ -55,6 +56,117 @@ static lv_obj_t *find_btn_with_label(lv_obj_t *root, const char *txt) {
     return NULL;
 }
 
+/* Exercise the portrait sensor the way the ES3C35P driver reports it. */
+static lv_indev_data_t touch;
+
+static void read_pointer(lv_indev_t *indev, lv_indev_data_t *data) {
+    (void)indev;
+    data->point = touch.point;
+    data->state = touch.state;
+}
+
+static void pointer(lv_indev_t *mouse, int x, int y, bool down) {
+    switch (lv_display_get_rotation(NULL)) {
+        case LV_DISPLAY_ROTATION_0:   touch.point = (lv_point_t){x, y}; break;
+        case LV_DISPLAY_ROTATION_90:  touch.point = (lv_point_t){y, 479-x}; break;
+        case LV_DISPLAY_ROTATION_180: touch.point = (lv_point_t){319-x, 479-y}; break;
+        case LV_DISPLAY_ROTATION_270: touch.point = (lv_point_t){319-y, x}; break;
+    }
+    touch.state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    lv_indev_read(mouse);
+    lv_refr_now(NULL);
+}
+
+static void tap(lv_indev_t *mouse, int x, int y) {
+    pointer(mouse, x, y, true);
+    pointer(mouse, x, y, false);
+}
+
+static int save_view(const char *dir, const char *name) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.png", dir, name);
+    return nexa_write_png_rgb565(path, g_fb, lv_display_get_horizontal_resolution(NULL),
+                                 lv_display_get_vertical_resolution(NULL));
+}
+
+#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "Map test failed at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
+
+static int test_map(nexa_hal_t *hal, const char *dir) {
+    lv_display_t *disp = lv_display_create(320, 480);
+    static uint16_t buf[480 * 20];
+    lv_display_set_buffers(disp, buf, NULL, sizeof(buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(disp, headless_flush_cb);
+    lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_270);
+    lv_indev_t *mouse = lv_indev_create();
+    lv_indev_set_type(mouse, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(mouse, read_pointer);
+    lv_indev_set_mode(mouse, LV_INDEV_MODE_EVENT);
+    nexa_ui_app_t app;
+    nexa_ui_init(&app, hal);
+    nexa_ui_navigate(&app, NEXA_SCREEN_LAUNCHER);
+    lv_refr_now(NULL);
+    CHECK(save_view(dir, "launcher") == 0);
+    tap(mouse, 300, 180);
+    CHECK(app.current_screen == NEXA_SCREEN_MAP);
+    CHECK(save_view(dir, "map") == 0);
+    tap(mouse, 233, 104);
+    CHECK(find_btn_with_label(app.content_area, "Ha Noi   21.025 N   105.841 E"));
+    tap(mouse, 390, 25);
+    tap(mouse, 335, 25);
+    CHECK(save_view(dir, "map_places") == 0);
+    tap(mouse, 378, 24);
+    CHECK(find_btn_with_label(app.content_area, "Places   2 / 8"));
+    tap(mouse, 110, 74);
+    CHECK(find_btn_with_label(app.content_area, "Offline 4x"));
+    CHECK(save_view(dir, "map_detail") == 0);
+    tap(mouse, 449, 160);
+    CHECK(find_btn_with_label(app.content_area, "Offline 8x"));
+    static uint16_t before[480*320];
+    memcpy(before, g_fb, sizeof(before));
+    pointer(mouse, 200, 170, true);
+    pointer(mouse, 260, 140, true);
+    pointer(mouse, 260, 140, false);
+    CHECK(memcmp(before, g_fb, sizeof(before)) != 0);
+    tap(mouse, 447, 212);
+    CHECK(find_btn_with_label(app.content_area, "Offline 4x"));
+    tap(mouse, 390, 25);
+    CHECK(find_btn_with_label(app.content_area, "Offline 1x"));
+    for (int k = 0; k < 5; ++k) {
+        tap(mouse, lv_display_get_horizontal_resolution(NULL)-25, 24);
+        CHECK(lv_display_get_rotation(NULL) == (lv_display_rotation_t)(k % 4));
+        CHECK(lv_display_get_horizontal_resolution(NULL) == (k%2 ? 480 : 320));
+        if (k == 0) CHECK(save_view(dir, "map_portrait") == 0);
+    }
+    tap(mouse, 174, 24);
+    tap(mouse, 25, 23);
+    CHECK(find_btn_with_label(app.content_area, "Places   1 / 8"));
+    tap(mouse, 25, 23);
+    CHECK(find_btn_with_label(app.content_area, "Places   8 / 8"));
+    tap(mouse, 282, 24);
+    tap(mouse, 24, 24);
+    CHECK(app.current_screen == NEXA_SCREEN_LAUNCHER);
+    CHECK(lv_display_get_rotation(NULL) == LV_DISPLAY_ROTATION_270);
+    nexa_ui_navigate(&app, NEXA_SCREEN_SETTINGS);
+    lv_refr_now(NULL);
+    CHECK(save_view(dir, "settings") == 0);
+    tap(mouse, 380, 210);
+    CHECK(lv_display_get_rotation(NULL) == LV_DISPLAY_ROTATION_90);
+    nexa_settings_t stored;
+    nexa_settings_load(hal, &stored);
+    CHECK(stored.flip_screen);
+    tap(mouse, 32, 18);
+    CHECK(app.current_screen == NEXA_SCREEN_LAUNCHER);
+    tap(mouse, 300, 180);
+    CHECK(app.current_screen == NEXA_SCREEN_MAP);
+    tap(mouse, 455, 24);
+    CHECK(lv_display_get_rotation(NULL) == LV_DISPLAY_ROTATION_180);
+    tap(mouse, 24, 24);
+    CHECK(lv_display_get_rotation(NULL) == LV_DISPLAY_ROTATION_90);
+    CHECK(app.current_screen == NEXA_SCREEN_LAUNCHER);
+    puts("[PASS] Offline map, place picker, zoom, pan, portrait, flip, NVS and raw touch");
+    return 0;
+}
+
 static void capture_screen(nexa_ui_app_t *app, nexa_screen_id_t scr,
                            const char *dir, const char *filename) {
     nexa_ui_navigate(app, scr);
@@ -81,6 +193,8 @@ static int run_headless_screenshots(nexa_hal_t *hal, const char *out_dir) {
 
     /* Capture Launcher, Focus (running test interval), Device, Calculator, Files, Recorder, Settings */
     capture_screen(&app, NEXA_SCREEN_LAUNCHER, out_dir, "launcher.png");
+
+    capture_screen(&app, NEXA_SCREEN_MAP, out_dir, "map.png");
 
     nexa_focus_set_test_mode(&app.focus, true);
     nexa_focus_start_or_resume(&app.focus, hal->monotonic_ms(hal->ctx));
@@ -243,6 +357,7 @@ static int run_headless_screenshots(nexa_hal_t *hal, const char *out_dir) {
 }
 
 int main(int argc, char **argv) {
+    const char *test_dir = NULL;
     const char *screenshot_dir = NULL;
     const char *sd_root = "simulator/mock_sdcard";
     const char *nvs_path = ".toolchain/sim_nvs.ini";
@@ -253,6 +368,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--screenshots") == 0 && i + 1 < argc) {
             screenshot_dir = argv[++i];
+        } else if (strcmp(argv[i], "--test-map") == 0 && i + 1 < argc) {
+            test_dir = argv[++i];
         } else if (strcmp(argv[i], "--sd-root") == 0 && i + 1 < argc) {
             sd_root = argv[++i];
         } else if (strcmp(argv[i], "--nvs") == 0 && i + 1 < argc) {
@@ -270,12 +387,27 @@ int main(int argc, char **argv) {
     lv_tick_set_cb(sim_tick_cb);
 
     nexa_hal_t hal;
+    if (test_dir) {
+        char test_nvs[] = "/tmp/nexa-map-XXXXXX";
+        int fd = mkstemp(test_nvs);
+        if (fd < 0) return 1;
+        close(fd);
+        nexa_sim_hal_init(&hal, sd_root, test_nvs, false, false);
+        int result = test_map(&hal, test_dir);
+        unlink(test_nvs);
+        return result;
+    }
     nexa_sim_hal_init(&hal, sd_root, nvs_path, sd_enabled, audio_enabled);
 
     if (screenshot_dir != NULL) {
         return run_headless_screenshots(&hal, screenshot_dir);
     }
 
+#ifdef NEXA_HEADLESS
+    (void)smoke_gui;
+    fprintf(stderr, "Headless build requires --screenshots DIR or --test-map DIR\n");
+    return 2;
+#else
     /* Interactive SDL2 window */
     lv_display_t *disp = lv_sdl_window_create(NEXA_SCREEN_WIDTH, NEXA_SCREEN_HEIGHT);
     lv_sdl_window_set_title(disp, "NEXA ONE Standard v" NEXA_FW_VERSION " (ES3C35P Simulator 480x320)");
@@ -307,4 +439,5 @@ int main(int argc, char **argv) {
         usleep(delay_ms * 1000U);
     }
     return 0;
+#endif
 }

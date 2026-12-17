@@ -38,6 +38,7 @@ typedef enum {
     NEXA_SCREEN_GPIO,
     NEXA_SCREEN_GAMES,
     NEXA_SCREEN_BT,
+    NEXA_SCREEN_MAP,
     NEXA_SCREEN_COUNT
 } nexa_screen_id_t;
 

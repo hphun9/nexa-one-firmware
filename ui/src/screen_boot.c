@@ -19,7 +19,7 @@ static void boot_finish(nexa_ui_app_t *app) {
 
 static void on_boot_skip(lv_event_t *e) {
     nexa_ui_app_t *app = (nexa_ui_app_t *)lv_event_get_user_data(e);
-    if (app) boot_finish(app);
+    if (app && app->current_screen == NEXA_SCREEN_BOOT) boot_finish(app);
 }
 
 static void on_boot_timer(lv_timer_t *t) {
