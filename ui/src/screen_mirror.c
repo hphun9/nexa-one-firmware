@@ -6,7 +6,9 @@ typedef struct {
     lv_obj_t *canvas, *hint;
     uint64_t last_seen;
     uint32_t frame;
-    bool tracking;
+    bool tracking, exit_armed;
+    uint64_t exit_start;
+    lv_obj_t *exit_label;
     unsigned count;
     nexa_gesture_t start, gestures[8];
     uint32_t pixels[480 * 320 / 2];
@@ -16,6 +18,44 @@ bool nexa_mirror_boot(nexa_ui_app_t *app, uint64_t held_ms) {
     if (held_ms < 3000 || app->current_screen != NEXA_SCREEN_MIRROR || app->wake_guard.asleep) return false;
     nexa_ui_navigate(app, NEXA_SCREEN_LAUNCHER);
     return true;
+}
+
+/* The top-right control belongs to the panel, even when Linux is offline.
+ * Act only on release so the same finger cannot activate a launcher item. */
+static void local_exit(lv_event_t *e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING &&
+        code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
+    nexa_ui_app_t *app = lv_event_get_user_data(e);
+    if (app->current_screen != NEXA_SCREEN_MIRROR || !app->screen_ctx) return;
+    mirror_t *v = app->screen_ctx;
+    lv_indev_t *dev = lv_indev_active();
+    lv_point_t pt = {-1, -1};
+    if (dev) lv_indev_get_point(dev, &pt);
+    if (code == LV_EVENT_PRESS_LOST || app->wake_guard.asleep ||
+        pt.x < 360 || pt.x >= 480 || pt.y < 0 || pt.y >= 28) {
+        v->exit_armed = false;
+        lv_label_set_text_static(v->exit_label, "Standard 2s");
+        return;
+    }
+    uint64_t now = app->hal->monotonic_ms(app->hal->ctx);
+    if (code == LV_EVENT_PRESSED) {
+        v->exit_start = now;
+        v->exit_armed = true;
+    }
+    if (!v->exit_armed) return;
+    uint64_t elapsed = now - v->exit_start;
+    if (code == LV_EVENT_RELEASED) {
+        v->exit_armed = false;
+        if (elapsed >= 2000) {
+            nexa_ui_navigate(app, NEXA_SCREEN_LAUNCHER);
+            return;
+        }
+        lv_label_set_text_static(v->exit_label, "Standard 2s");
+    } else {
+        const char *text = elapsed >= 2000 ? "Thả tay" : elapsed >= 1000 ? "Giữ 1s" : "Giữ 2s";
+        if (strcmp(lv_label_get_text(v->exit_label),text)) lv_label_set_text_static(v->exit_label,text);
+    }
 }
 
 /* Queue complete gestures, never unpaired button downs. LVGL has already
@@ -83,11 +123,27 @@ void nexa_mirror_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_color(desc, lv_color_white(), 0);
     lv_obj_set_style_text_font(desc, &nexa_vi_16, 0);
     lv_obj_set_style_text_align(desc, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(desc,"Đang chờ hình qua cổng USB HOST...\n\nGiữ BOOT 3 giây để về Home");
+    lv_label_set_text(desc,"Đang chờ hình qua cổng USB HOST...\n\nGiữ Standard 2 giây rồi thả để về Home");
     lv_obj_align(desc, LV_ALIGN_CENTER, 0, 18);
     lv_obj_add_flag(v->canvas, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(v->canvas, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(v->canvas, panel_input, LV_EVENT_ALL, app);
+
+    lv_obj_t *exit_btn = lv_obj_create(root);
+    lv_obj_remove_style_all(exit_btn);
+    lv_obj_set_size(exit_btn,120,28);
+    lv_obj_set_pos(exit_btn,360,0);
+    lv_obj_set_style_bg_color(exit_btn,lv_color_hex(0x165354),0);
+    lv_obj_set_style_bg_opa(exit_btn,LV_OPA_COVER,0);
+    lv_obj_set_style_radius(exit_btn,6,0);
+    lv_obj_remove_flag(exit_btn, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_add_flag(exit_btn, LV_OBJ_FLAG_CLICKABLE);
+    v->exit_label = lv_label_create(exit_btn);
+    lv_obj_set_style_text_font(v->exit_label,&nexa_vi_14,0);
+    lv_obj_set_style_text_color(v->exit_label,lv_color_hex(0x87efdb),0);
+    lv_label_set_text_static(v->exit_label,"Standard 2s");
+    lv_obj_center(v->exit_label);
+    lv_obj_add_event_cb(exit_btn,local_exit,LV_EVENT_ALL,app);
 }
 
 /* All helpers run under the LVGL lock. A frame from a closed view is invalid. */
