@@ -408,9 +408,15 @@ static void try_night(uint64_t now) {
 }
 
 static void poll_boot_button_lock(uint64_t now_ms) {
-    if (nexa_standby_press(&key, gpio_get_level(GPIO_NUM_0) == 0, now_ms) &&
-        s_ui_ready && lvgl_port_lock(100)) {
-        if (!s_app.wake_guard.asleep) nexa_ui_enter_screen_off(&s_app);
+    bool short_press = nexa_standby_press(&key, gpio_get_level(GPIO_NUM_0) == 0, now_ms);
+    bool held = key.down && key.sample && now_ms >= key.pressed && now_ms-key.pressed >= 3000;
+    if ((short_press || held) && s_ui_ready && lvgl_port_lock(100)) {
+        if (held) {
+            (void)nexa_mirror_boot(&s_app, now_ms-key.pressed);
+            key.down = key.armed = false; /* consume through release */
+        } else if (s_app.current_screen != NEXA_SCREEN_MIRROR) {
+            if (!s_app.wake_guard.asleep) nexa_ui_enter_screen_off(&s_app);
+        }
         lvgl_port_unlock();
     }
 }
@@ -423,14 +429,25 @@ static void view_line(const char *line) {
     uint32_t id = query ? 0 : mirror_line(line,view_session,mono_ms());
     if (!query && strncmp(line,"MXE ",4)) return;
     uint32_t current = 0, last = 0;
+    nexa_gesture_t events[8];
+    unsigned n_events = 0;
     if (lvgl_port_lock(150)) {
         if (id) (void)nexa_mirror_present(&s_app,view_session,id,mirror_pixels(),MIRROR_BYTES);
         current = nexa_mirror_get(&s_app,&last);
+        if (current && current == view_session && last) {
+            while (n_events < 8 && nexa_mirror_pop(&s_app,current,&events[n_events])) ++n_events;
+        }
         lvgl_port_unlock();
     }
     if (!current || current != view_session) mirror_release();
     view_session = current;
     char reply[72];
+    for (unsigned i=0; i<n_events; ++i) {
+        const nexa_gesture_t *g = &events[i];
+        int used = snprintf(reply,sizeof(reply),"NEXA_RESP:TOUCH %lu %c %d %d %d %d\n",
+                            (unsigned long)current,g->kind,g->x,g->y,g->to_x,g->to_y);
+        if (used > 0 && (size_t)used < sizeof(reply)) usj_write_bytes(reply,(size_t)used);
+    }
     int n = snprintf(reply,sizeof(reply),"NEXA_RESP:VIEW 1 %lu %lu\n",
                      (unsigned long)current,(unsigned long)last);
     if (n > 0 && (size_t)n < sizeof(reply)) usj_write_bytes(reply,(size_t)n);

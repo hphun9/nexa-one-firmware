@@ -5,6 +5,9 @@ class Lite(unittest.TestCase):
     def test_usb_view(self):
         main=(root/'firmware/main/main.c').read_text()
         self.assertIn('NEXA_CMD:VIEW',main)
+        self.assertIn('NEXA_RESP:TOUCH',main)
+        self.assertIn('nexa_mirror_boot(&s_app',main)
+        self.assertIn('nexa_mirror_pop(&s_app',main)
         self.assertIn('NEXA_RESP:VIEW 1',main)
         self.assertIn('mirror_release();',main)
         self.assertIn('nexa_mirror_present(',main)

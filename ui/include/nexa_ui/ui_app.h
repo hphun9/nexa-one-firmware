@@ -197,6 +197,13 @@ void nexa_screen_calc_build(nexa_ui_app_t *app);
 void nexa_screen_files_build(nexa_ui_app_t *app);
 void nexa_screen_recorder_build(nexa_ui_app_t *app);
 void nexa_screen_device_build(nexa_ui_app_t *app);
+typedef struct {
+    uint64_t at;
+    int16_t x, y, to_x, to_y;
+    char kind;
+} nexa_gesture_t;
+bool nexa_mirror_pop(nexa_ui_app_t *app, uint32_t session, nexa_gesture_t *out);
+bool nexa_mirror_boot(nexa_ui_app_t *app, uint64_t held_ms);
 void nexa_mirror_build(nexa_ui_app_t *app);
 void nexa_mirror_tick(nexa_ui_app_t *app, uint64_t now);
 uint32_t nexa_mirror_get(nexa_ui_app_t *app, uint32_t *last);

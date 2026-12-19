@@ -6,11 +6,59 @@ typedef struct {
     lv_obj_t *canvas, *hint;
     uint64_t last_seen;
     uint32_t frame;
+    bool tracking;
+    unsigned count;
+    nexa_gesture_t start, gestures[8];
     uint32_t pixels[480 * 320 / 2];
 } mirror_t;
 
-static void leave(lv_event_t *e) {
-    nexa_ui_navigate(lv_event_get_user_data(e), NEXA_SCREEN_LAUNCHER);
+bool nexa_mirror_boot(nexa_ui_app_t *app, uint64_t held_ms) {
+    if (held_ms < 3000 || app->current_screen != NEXA_SCREEN_MIRROR || app->wake_guard.asleep) return false;
+    nexa_ui_navigate(app, NEXA_SCREEN_LAUNCHER);
+    return true;
+}
+
+/* Queue complete gestures, never unpaired button downs. LVGL has already
+ * transformed the touch controller coordinates to the landscape viewport. */
+static void panel_input(lv_event_t *e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
+    nexa_ui_app_t *app = lv_event_get_user_data(e);
+    mirror_t *v = app->screen_ctx;
+    if (!v || app->current_screen != NEXA_SCREEN_MIRROR || app->wake_guard.asleep) return;
+    lv_indev_t *dev = lv_indev_active();
+    if (!dev || !v->frame || code == LV_EVENT_PRESS_LOST) { v->tracking = false; return; }
+    lv_point_t p;
+    lv_indev_get_point(dev, &p);
+    if (p.x < 0 || p.y < 0 || p.x >= 480 || p.y >= 320) { v->tracking = false; return; }
+    uint64_t now = app->hal->monotonic_ms(app->hal->ctx);
+    if (code == LV_EVENT_PRESSED) {
+        v->tracking = true;
+        v->start = (nexa_gesture_t){.at=now, .x=p.x, .y=p.y};
+    } else if (v->tracking) {
+        v->tracking = false;
+        if (v->count >= 8) return;
+        nexa_gesture_t g = v->start;
+        int dx = abs(p.x-g.x), dy = abs(p.y-g.y);
+        uint64_t elapsed = now-g.at;
+        g.to_x=p.x; g.to_y=p.y; g.at=now;
+        if (dx < 10 && dy < 10) g.kind = elapsed >= 550 ? 'R' : 'C';
+        else g.kind = (dy > dx && elapsed < 550) ? 'S' : 'D';
+        v->gestures[v->count++] = g;
+    }
+}
+
+bool nexa_mirror_pop(nexa_ui_app_t *app, uint32_t session, nexa_gesture_t *out) {
+    uint32_t frame;
+    if (!session || nexa_mirror_get(app,&frame) != session || !frame) return false;
+    mirror_t *v = app->screen_ctx;
+    uint64_t now = app->hal->monotonic_ms(app->hal->ctx);
+    while (v->count) {
+        *out = v->gestures[0];
+        memmove(v->gestures, v->gestures+1, --v->count * sizeof(*out));
+        if (now-out->at < 1800) return true;
+    }
+    return false;
 }
 
 void nexa_mirror_build(nexa_ui_app_t *app) {
@@ -35,10 +83,11 @@ void nexa_mirror_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_color(desc, lv_color_white(), 0);
     lv_obj_set_style_text_font(desc, &nexa_vi_16, 0);
     lv_obj_set_style_text_align(desc, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(desc,"Đang chờ hình qua cổng USB HOST...\n\nChạm màn hình để về Home");
+    lv_label_set_text(desc,"Đang chờ hình qua cổng USB HOST...\n\nGiữ BOOT 3 giây để về Home");
     lv_obj_align(desc, LV_ALIGN_CENTER, 0, 18);
     lv_obj_add_flag(v->canvas, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(v->canvas, leave, LV_EVENT_CLICKED, app);
+    lv_obj_remove_flag(v->canvas, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(v->canvas, panel_input, LV_EVENT_ALL, app);
 }
 
 /* All helpers run under the LVGL lock. A frame from a closed view is invalid. */
@@ -69,6 +118,8 @@ void nexa_mirror_tick(nexa_ui_app_t *app, uint64_t now) {
     mirror_t *v = app->screen_ctx;
     if (!v || !v->frame || now < v->last_seen || now - v->last_seen < 4500) return;
     memset(v->pixels, 0, sizeof(v->pixels));
+    v->tracking = false;
+    v->count = 0;
     v->frame = 0;
     lv_obj_invalidate(v->canvas);
     lv_obj_remove_flag(v->hint, LV_OBJ_FLAG_HIDDEN);
