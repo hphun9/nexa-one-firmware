@@ -1,9 +1,16 @@
 #include "es3c35p_board.h"
+#include "mirror_rx.h"
+#include "es3c35p_pins.h"
+#include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
+#include "esp_sleep.h"
+
+extern bool nexa_esp_sd_try_idle(void);
+extern void nexa_esp_sd_end_idle(void);
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -11,9 +18,11 @@
 #include "nexa/radxa_proto.h"
 #include "nexa_ui/ui_app.h"
 #include "nvs_flash.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 extern void nexa_esp_hal_init(nexa_hal_t *hal);
 
@@ -25,23 +34,7 @@ static volatile bool s_ui_ready = false;
 static bool on_touch_activity_cb(bool pressed, void *user_ctx) {
     (void)user_ctx;
     if (!s_ui_ready) return true;
-    /* Called from LVGL task context while LVGL lock is held */
-    uint64_t now = s_hal.monotonic_ms(s_hal.ctx);
-    bool sleep_changed = false;
-    bool pass_to_ui = true;
-    nexa_wake_guard_process(&s_app.wake_guard, now,
-                            s_app.settings.screen_timeout_sec,
-                            pressed, &sleep_changed, &pass_to_ui);
-    if (sleep_changed) {
-        if (s_app.wake_guard.asleep) {
-            lv_obj_clear_flag(s_app.sleep_overlay, LV_OBJ_FLAG_HIDDEN);
-            if (s_hal.set_backlight) s_hal.set_backlight(s_hal.ctx, 0);
-        } else {
-            lv_obj_add_flag(s_app.sleep_overlay, LV_OBJ_FLAG_HIDDEN);
-            if (s_hal.set_backlight) s_hal.set_backlight(s_hal.ctx, s_app.settings.brightness_pct);
-        }
-    }
-    return pass_to_ui;
+    return nexa_ui_on_touch_activity(&s_app, pressed);
 }
 
 typedef enum {
@@ -75,6 +68,7 @@ static SemaphoreHandle_t s_rx_mux = NULL;
 static nexa_radxa_telemetry_t s_rx_telem = {0};
 static nexa_radxa_full_t *s_rx_full = NULL;
 static bool s_rx_probe_now = false;
+static uint64_t s_last_usb_data_ms = 0;
 static rx_req_t s_rx_q[RX_Q_CAP] = {0};
 static uint8_t s_rx_q_head = 0;
 static uint8_t s_rx_q_count = 0;
@@ -131,6 +125,22 @@ void nexa_esp_radxa_trigger_probe(void) {
     if (s_rx_mux) xSemaphoreGive(s_rx_mux);
 }
 
+void nexa_esp_power_get_usb_activity(bool *out_usb_conn, bool *out_data_active) {
+    bool usb_conn = usb_serial_jtag_is_connected();
+    bool data_act = false;
+    uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
+    if (s_rx_mux) xSemaphoreTake(s_rx_mux, portMAX_DELAY);
+    if (usb_conn) {
+        if (s_rx_telem.connected ||
+            (s_last_usb_data_ms > 0ULL && now_ms >= s_last_usb_data_ms && (now_ms - s_last_usb_data_ms) < 2500ULL)) {
+            data_act = true;
+        }
+    }
+    if (s_rx_mux) xSemaphoreGive(s_rx_mux);
+    if (out_usb_conn) *out_usb_conn = usb_conn;
+    if (out_data_active) *out_data_active = data_act;
+}
+
 nexa_err_t nexa_esp_radxa_request_power(const char *action) {
     if (!action || (strcmp(action, "restart") != 0 && strcmp(action, "shutdown") != 0)) {
         return NEXA_ERR_INVALID_ARG;
@@ -176,50 +186,8 @@ nexa_err_t nexa_esp_radxa_ai_cancel(void) {
 }
 
 nexa_err_t nexa_esp_radxa_ai_send_voice(const char *lang, bool agent_mode) {
-    uint32_t bytes = 0;
-    const uint8_t *ptr = NULL;
-    (void)es3c35p_audio_voice_stop(&bytes);
-    es3c35p_audio_voice_get_buffer(&ptr, &bytes);
-    if (!ptr || bytes < 3200U) {
-        if (s_rx_mux && s_rx_full) {
-            xSemaphoreTake(s_rx_mux, portMAX_DELAY);
-            snprintf(s_rx_full->ai_error, sizeof(s_rx_full->ai_error), "Voice clip too short (<0.1s)");
-            s_rx_full->ai_seq++;
-            xSemaphoreGive(s_rx_mux);
-        }
-        return NEXA_ERR_INVALID_ARG;
-    }
-
-    if (!s_rx_mux) return NEXA_ERR_UNAVAILABLE;
-    xSemaphoreTake(s_rx_mux, portMAX_DELAY);
-    if (!s_rx_telem.link_ready) {
-        xSemaphoreGive(s_rx_mux);
-        return NEXA_ERR_UNAVAILABLE;
-    }
-    if (s_voice_tx_active || s_rx_telem.ai_busy) {
-        xSemaphoreGive(s_rx_mux);
-        return NEXA_ERR_BUSY;
-    }
-    s_voice_tx_ptr = ptr;
-    s_voice_tx_total = bytes;
-    s_voice_tx_off = 0;
-    s_voice_tx_chunk_seq = 0;
-    s_voice_tx_stage = 0;
-    snprintf(s_voice_tx_lang, sizeof(s_voice_tx_lang), "%s", (lang && lang[0]) ? lang : "vi");
-    s_voice_tx_agent = agent_mode;
-    s_voice_tx_active = true;
-
-    s_rx_telem.ai_busy = true;
-    if (s_rx_full) {
-        s_rx_full->ai_busy = true;
-        s_rx_full->ai_agent_mode = agent_mode;
-        s_rx_full->ai_error[0] = '\0';
-        snprintf(s_rx_full->ai_prompt, sizeof(s_rx_full->ai_prompt), "(Voice %s)", s_voice_tx_lang);
-        snprintf(s_rx_full->ai_stage, sizeof(s_rx_full->ai_stage), "Uploading voice...");
-        s_rx_full->ai_seq++;
-    }
-    xSemaphoreGive(s_rx_mux);
-    return NEXA_OK;
+    (void)lang; (void)agent_mode;
+    return NEXA_ERR_UNAVAILABLE;
 }
 
 nexa_err_t nexa_esp_radxa_wifi_scan(void) {
@@ -275,17 +243,212 @@ static void usj_write_bytes(const void *data, size_t len) {
     (void)usb_serial_jtag_write_bytes(data, len, pdMS_TO_TICKS(100));
 }
 
+static bool is_safe_maps_path(const char *p) {
+    if (!p || strncmp(p, "/maps/", 6) != 0) return false;
+    size_t len = strlen(p);
+    if (len < 8 || len >= 96) return false;
+    if (strstr(p, "..") != NULL || strchr(p, '\\') != NULL) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = p[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static void ensure_sd_parent_dirs(const char *full_path) {
+    char tmp[160];
+    snprintf(tmp, sizeof(tmp), "%s", full_path);
+    size_t base_len = strlen(ES3C35P_SD_MOUNT_POINT);
+    for (char *p = tmp + base_len + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            (void)mkdir(tmp, 0755);
+            *p = '/';
+        }
+    }
+}
+
+static int b64_char_val(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return 26 + (c - 'a');
+    if (c >= '0' && c <= '9') return 52 + (c - '0');
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static int b64_decode_buf(const char *src, uint8_t *dst, size_t max_dst) {
+    if (!src || !dst) return -1;
+    size_t slen = strlen(src);
+    if (slen == 0 || (slen % 4U) != 0) return -1;
+    size_t out_n = 0;
+    for (size_t i = 0; i < slen; i += 4U) {
+        int v0 = b64_char_val(src[i]);
+        int v1 = b64_char_val(src[i + 1U]);
+        int v2 = (src[i + 2U] == '=') ? -2 : b64_char_val(src[i + 2U]);
+        int v3 = (src[i + 3U] == '=') ? -2 : b64_char_val(src[i + 3U]);
+        if (v0 < 0 || v1 < 0 || v2 == -1 || v3 == -1) return -1;
+        uint32_t triple = ((uint32_t)v0 << 18) | ((uint32_t)v1 << 12) |
+                          ((uint32_t)(v2 >= 0 ? v2 : 0) << 6) | (uint32_t)(v3 >= 0 ? v3 : 0);
+        if (out_n >= max_dst) return -1;
+        dst[out_n++] = (uint8_t)((triple >> 16) & 0xFFU);
+        if (v2 >= 0) {
+            if (out_n >= max_dst) return -1;
+            dst[out_n++] = (uint8_t)((triple >> 8) & 0xFFU);
+        }
+        if (v3 >= 0) {
+            if (out_n >= max_dst) return -1;
+            dst[out_n++] = (uint8_t)(triple & 0xFFU);
+        }
+    }
+    return (int)out_n;
+}
+
+static void mark_usb_data_now(void) {
+    uint64_t rx_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
+    if (s_rx_mux) xSemaphoreTake(s_rx_mux, portMAX_DELAY);
+    s_last_usb_data_ms = rx_ms;
+    if (s_rx_mux) xSemaphoreGive(s_rx_mux);
+}
+
+/* The link task owns the USB parser and SD upload. Only attempt one bounded
+ * light-sleep slice after the disconnected path has closed any upload. */
+extern bool bot_transport_idle(void);
+static bool wake_ready, tick_retry, sleep_fault;
+static uint64_t awake_until, sleep_ms;
+static uint32_t slices, gpio_wakes, timer_wakes, sleep_errors;
+static nexa_standby_key_t key;
+static uint64_t mono_ms(void) { return (uint64_t)esp_timer_get_time() / 1000ULL; }
+
+static bool night_ready(void) {
+    return wake_ready && !sleep_fault && !tick_retry && s_app.wake_guard.asleep &&
+        s_app.idle_mode == NEXA_AOD_OFF && !s_app.last_applied_bl &&
+        !s_app.touch_down && !s_app.wait_touch_up && !key.down && !key.sample &&
+        !s_app.clock.alarm_ringing && s_app.focus.state != NEXA_TIMER_RUNNING &&
+        !s_app.led_manual_override && !(s_app.auto_rules_mask & NEXA_RULE_GPIO45_LED) &&
+        !s_app.last_rgb_r && !s_app.last_rgb_g && !s_app.last_rgb_b &&
+        s_app.current_screen != NEXA_SCREEN_MAP &&
+        es3c35p_audio_quiet() && es3c35p_wifi_quiet() && es3c35p_ble_quiet() &&
+        es3c35p_net_quiet() && bot_transport_idle() && !usb_serial_jtag_is_connected() &&
+        gpio_get_level(GPIO_NUM_0) && gpio_get_level(ES3C35P_TOUCH_PIN_INT);
+}
+
+static bool resume_tick(void) {
+    esp_err_t rc = lvgl_port_resume();
+    /* If start_periodic reported an already-running timer, never attempt
+     * another sleep this boot. Keep retrying until the tick advances. */
+    if (rc != ESP_OK) {
+        sleep_fault = true;
+        uint32_t before = lv_tick_get();
+        vTaskDelay(pdMS_TO_TICKS(12));
+        if (lv_tick_get() == before) return false;
+    }
+    (void)lvgl_port_task_wake(LVGL_PORT_EVENT_USER, NULL);
+    return true;
+}
+
+static void night_slice(void) {
+    if (!es3c35p_display_park()) return;
+    const int bl = ES3C35P_LCD_PIN_BL, pa = ES3C35P_AUDIO_PIN_PA_EN;
+    if (gpio_input_enable(bl) != ESP_OK || gpio_input_enable(pa) != ESP_OK ||
+        gpio_get_level(bl) || !gpio_get_level(pa)) return;
+    bool timer = esp_sleep_enable_timer_wakeup(900000ULL) == ESP_OK;
+    bool touch = timer && gpio_wakeup_enable(ES3C35P_TOUCH_PIN_INT, GPIO_INTR_LOW_LEVEL) == ESP_OK;
+    bool boot = touch && gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL) == ESP_OK;
+    bool armed = boot && esp_sleep_enable_gpio_wakeup() == ESP_OK;
+    bool dark = armed && gpio_hold_en(bl) == ESP_OK;
+    bool muted = dark && gpio_hold_en(pa) == ESP_OK;
+    bool wake = false, failed = !muted;
+    if (muted && night_ready()) {
+        uint64_t begin = mono_ms();
+        bool stopped = lvgl_port_stop() == ESP_OK;
+        failed = !stopped;
+        if (stopped && night_ready()) {
+            esp_err_t rc = esp_light_sleep_start();
+            if (rc == ESP_OK) {
+                esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+                uint64_t elapsed = mono_ms() - begin;
+                if (cause == ESP_SLEEP_WAKEUP_GPIO) { ++gpio_wakes; wake = true; }
+                else if (cause == ESP_SLEEP_WAKEUP_TIMER) ++timer_wakes;
+                else failed = true;
+                if (!failed) {
+                    ++slices;
+                    sleep_ms += elapsed;
+                    s_app.light_seconds = (uint32_t)(sleep_ms / 1000U);
+                }
+            } else failed = true;
+        }
+        if (stopped) lv_tick_inc((uint32_t)(mono_ms() - begin));
+        tick_retry = !resume_tick();
+    }
+    if (muted && gpio_hold_dis(pa) != ESP_OK) sleep_fault = true;
+    if (dark && gpio_hold_dis(bl) != ESP_OK) sleep_fault = true;
+    if (armed && esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO) != ESP_OK) sleep_fault = true;
+    if (boot && gpio_wakeup_disable(GPIO_NUM_0) != ESP_OK) sleep_fault = true;
+    if (touch && gpio_wakeup_disable(ES3C35P_TOUCH_PIN_INT) != ESP_OK) sleep_fault = true;
+    if (timer && esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER) != ESP_OK) sleep_fault = true;
+    if (failed || sleep_fault) {
+        ++sleep_errors;
+        awake_until = mono_ms() + 5000;
+    }
+    /* GPIO is a request to sample the touch controller, not proof of a tap. */
+    if (wake && !sleep_fault) awake_until = mono_ms() + 800;
+}
+
+static void try_night(uint64_t now) {
+    if (now < awake_until || !lvgl_port_lock(5)) return;
+    if (night_ready() && now > s_app.tap_until && now >= s_app.wake_guard.sleep_entered_ms &&
+        now - s_app.wake_guard.sleep_entered_ms >= 1000 && nexa_esp_sd_try_idle()) {
+        night_slice();
+        nexa_esp_sd_end_idle();
+    }
+    lvgl_port_unlock();
+}
+
+static void poll_boot_button_lock(uint64_t now_ms) {
+    if (nexa_standby_press(&key, gpio_get_level(GPIO_NUM_0) == 0, now_ms) &&
+        s_ui_ready && lvgl_port_lock(100)) {
+        if (!s_app.wake_guard.asleep) nexa_ui_enter_screen_off(&s_app);
+        lvgl_port_unlock();
+    }
+}
+
+/* RX and inflate belong exclusively to the link task. The canvas never borrows
+ * worker memory. Don't take the LVGL lock for each chunk or while inflating. */
+static uint32_t view_session;
+static void view_line(const char *line) {
+    bool query = !strcmp(line,"NEXA_CMD:VIEW");
+    uint32_t id = query ? 0 : mirror_line(line,view_session,mono_ms());
+    if (!query && strncmp(line,"MXE ",4)) return;
+    uint32_t current = 0, last = 0;
+    if (lvgl_port_lock(150)) {
+        if (id) (void)nexa_mirror_present(&s_app,view_session,id,mirror_pixels(),MIRROR_BYTES);
+        current = nexa_mirror_get(&s_app,&last);
+        lvgl_port_unlock();
+    }
+    if (!current || current != view_session) mirror_release();
+    view_session = current;
+    char reply[72];
+    int n = snprintf(reply,sizeof(reply),"NEXA_RESP:VIEW 1 %lu %lu\n",
+                     (unsigned long)current,(unsigned long)last);
+    if (n > 0 && (size_t)n < sizeof(reply)) usj_write_bytes(reply,(size_t)n);
+}
+
 static void radxa_link_task(void *arg) {
     (void)arg;
     char *line = (char *)malloc(4096);
     char *txbuf = (char *)malloc(1536);
     char *b64buf = (char *)malloc(1100);
     uint8_t *rxchunk = (uint8_t *)malloc(512);
-    if (!line || !txbuf || !b64buf || !rxchunk) {
+    uint8_t *sd_dec = (uint8_t *)malloc(2800);
+    if (!line || !txbuf || !b64buf || !rxchunk || !sd_dec) {
         free(line);
         free(txbuf);
         free(b64buf);
         free(rxchunk);
+        free(sd_dec);
         vTaskDelete(NULL);
         return;
     }
@@ -302,22 +465,39 @@ static void radxa_link_task(void *arg) {
     bool dropping = false;
     uint32_t seq_id = 1;
     uint64_t last_tx_ms = 0;
+    FILE *sd_put_fp = NULL;
+    uint32_t sd_put_written = 0;
 
     for (;;) {
         uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
+        if (tick_retry && lvgl_port_lock(5)) {
+            tick_retry = !resume_tick();
+            lvgl_port_unlock();
+        }
+        poll_boot_button_lock(now_ms);
 
         if (!usb_serial_jtag_is_connected()) {
+            if (view_session) { mirror_release(); view_session = 0; }
             pos = 0;
             dropping = false;
+            if (sd_put_fp) {
+                fclose(sd_put_fp);
+                sd_put_fp = NULL;
+                sd_put_written = 0;
+            }
             if (s_rx_mux) xSemaphoreTake(s_rx_mux, portMAX_DELAY);
             nexa_radxa_check_timeout(&s_rx_telem, now_ms, 3500U);
+            bool clear = s_rx_mux && !s_rx_telem.connected && !s_rx_telem.link_ready &&
+                         !s_voice_tx_active && !s_rx_q_count && !s_rx_telem.ai_busy;
             if (s_rx_mux) xSemaphoreGive(s_rx_mux);
-            vTaskDelay(pdMS_TO_TICKS(200));
+            if (clear && !sd_put_fp) try_night(now_ms);
+            vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
 
+        awake_until = now_ms + 5000;
         TickType_t wait_ticks = pdMS_TO_TICKS(20);
-        for (int pass = 0; pass < 8; pass++) {
+        for (int pass = 0; pass < 16; pass++) {
             int nread = usb_serial_jtag_read_bytes(rxchunk, 512, wait_ticks);
             if (nread <= 0) break;
             wait_ticks = 0;
@@ -332,13 +512,63 @@ static void radxa_link_task(void *arg) {
                     if (pos > 0) {
                         line[pos] = '\0';
                         pos = 0;
-                        if (line[0] == '{') {
+                        if (!strcmp(line,"NEXA_CMD:VIEW") || !strncmp(line,"MX",2)) {
+                            view_line(line);
+                        } else if (line[0] == '{') {
+                            uint64_t rx_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
                             if (s_rx_mux) xSemaphoreTake(s_rx_mux, portMAX_DELAY);
+                            s_last_usb_data_ms = rx_ms;
                             (void)nexa_radxa_parse_message(
-                                line, (uint64_t)(esp_timer_get_time() / 1000LL),
+                                line, rx_ms,
                                 &s_rx_telem, s_rx_full);
                             if (s_rx_mux) xSemaphoreGive(s_rx_mux);
+                        } else if (!strcmp(line, "NEXA_CMD:BOT")) {
+                            char why[64];
+                            int rn = snprintf(txbuf, 256,
+                                "NEXA_RESP:BOT audio=%d i2c=%d gps=%d uart=%d https=%d idle=%d\n",
+                                (int)es3c35p_audio_is_available(why, sizeof(why)),
+                                s_hal.i2c_probe && es3c35p_board_get_i2c_bus(),
+                                !!s_hal.gps_open, !!s_hal.uart_open,
+                                s_hal.bot_send && s_hal.bot_result, (int)bot_transport_idle());
+                            if (rn > 0 && rn < 256) usj_write_bytes(txbuf, (size_t)rn);
+                        } else if (!strcmp(line, "NEXA_CMD:SLEEP")) {
+                            int rn = snprintf(txbuf, 256,
+                                "NEXA_RESP:SLEEP ready=%u slices=%lu ms=%llu gpio=%lu timer=%lu err=%lu fault=%u\n",
+                                (unsigned)wake_ready, (unsigned long)slices, (unsigned long long)sleep_ms,
+                                (unsigned long)gpio_wakes, (unsigned long)timer_wakes,
+                                (unsigned long)sleep_errors, (unsigned)sleep_fault);
+                            if (rn > 0 && rn < 256) usj_write_bytes(txbuf, (size_t)rn);
+                        } else if (!strcmp(line, "NEXA_CMD:POWER") || !strcmp(line, "NEXA_CMD:AOD")) {
+                            /* One producer (the UI) owns the filter and calibration state. */
+                            if (!lvgl_port_lock(150)) {
+                                const char busy[] = "NEXA_RESP:BUSY\n";
+                                usj_write_bytes(busy, sizeof busy - 1);
+                            } else {
+                                nexa_power_status_t pwr = s_app.last_power;
+                                int trim = s_app.settings.bat_cal_mv;
+                                unsigned mode = s_app.settings.aod_mode;
+                                unsigned idle = s_app.idle_mode;
+                                unsigned locked = s_app.wake_guard.asleep;
+                                uint64_t age = s_hal.monotonic_ms(s_hal.ctx) - s_app.last_power_poll_ms;
+                                lvgl_port_unlock();
+                                int rn;
+                                if (!strcmp(line, "NEXA_CMD:AOD")) {
+                                    rn = snprintf(txbuf, 256,
+                                        "NEXA_RESP:AOD fw=%s mode=%u lock=%u idle=%u pre=%ld trim=%d mv=%ld pct=%u valid=%u curve=%u age=%llu\n",
+                                        NEXA_FW_VERSION, mode, locked, idle, (long)pwr.before_trim_mv, trim,
+                                        (long)pwr.vbat_mv, (unsigned)pwr.est_pct, (unsigned)pwr.vbat_valid,
+                                        (unsigned)pwr.adc_calibrated, (unsigned long long)age);
+                                } else {
+                                    rn = snprintf(txbuf, 256,
+                                        "NEXA_RESP:POWER vbat=%ld raw=%ld cal=%d pct=%u usb=%d ext=%d led=%d\n",
+                                        (long)pwr.vbat_mv, (long)pwr.adc_raw, trim, (unsigned)pwr.est_pct,
+                                        pwr.usb_connected, pwr.ext_power_inferred,
+                                        (int)nexa_power_compute_led(&pwr, NULL, NULL, NULL));
+                                }
+                                if (rn > 0 && rn < 256) usj_write_bytes(txbuf, (size_t)rn);
+                            }
                         } else if (strcmp(line, "NEXA_CMD:SD_LIST") == 0) {
+                            mark_usb_data_now();
                             nexa_dir_entry_t *ents = (nexa_dir_entry_t *)calloc(16, sizeof(nexa_dir_entry_t));
                             size_t cnt = 0;
                             nexa_err_t err = (ents && s_hal.sd_list_dir)
@@ -351,6 +581,76 @@ static void radxa_link_task(void *arg) {
                                               "NEXA_RESP:SD_LIST err=%d count=%u free=%uMB total=%uMB\n",
                                               (int)err, (unsigned)cnt, (unsigned)info.free_mb, (unsigned)info.total_mb);
                             if (rn > 0) usj_write_bytes(txbuf, (size_t)rn);
+                        } else if (strncmp(line, "NEXA_CMD:SD_STAT ", 17) == 0) {
+                            mark_usb_data_now();
+                            const char *rel = line + 17;
+                            if (!is_safe_maps_path(rel) || !es3c35p_sd_is_mounted()) {
+                                usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                            } else {
+                                char full[160];
+                                snprintf(full, sizeof(full), "%s%s", ES3C35P_SD_MOUNT_POINT, rel);
+                                struct stat st;
+                                if (stat(full, &st) == 0 && !S_ISDIR(st.st_mode)) {
+                                    int rn = snprintf(txbuf, 128, "NEXA_RESP:STAT %lu\n", (unsigned long)st.st_size);
+                                    if (rn > 0) usj_write_bytes(txbuf, (size_t)rn);
+                                } else {
+                                    usj_write_bytes("NEXA_RESP:MISSING\n", 18);
+                                }
+                            }
+                        } else if (strncmp(line, "NEXA_CMD:SD_PUT_BEGIN ", 22) == 0) {
+                            mark_usb_data_now();
+                            if (sd_put_fp) {
+                                fclose(sd_put_fp);
+                                sd_put_fp = NULL;
+                            }
+                            sd_put_written = 0;
+                            char rel[104] = {0};
+                            unsigned long expected = 0;
+                            if (sscanf(line + 22, "%103s %lu", rel, &expected) >= 1 &&
+                                is_safe_maps_path(rel) && es3c35p_sd_is_mounted()) {
+                                char full[160];
+                                snprintf(full, sizeof(full), "%s%s", ES3C35P_SD_MOUNT_POINT, rel);
+                                ensure_sd_parent_dirs(full);
+                                sd_put_fp = fopen(full, "wb");
+                                if (sd_put_fp) {
+                                    (void)setvbuf(sd_put_fp, NULL, _IOFBF, 16384);
+                                    usj_write_bytes("NEXA_RESP:OK\n", 13);
+                                } else {
+                                    usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                                }
+                            } else {
+                                usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                            }
+                        } else if (strncmp(line, "NEXA_CMD:SD_PUT_CHUNK ", 22) == 0) {
+                            mark_usb_data_now();
+                            if (!sd_put_fp) {
+                                usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                            } else {
+                                int dlen = b64_decode_buf(line + 22, sd_dec, 2800);
+                                if (dlen > 0 && fwrite(sd_dec, 1, (size_t)dlen, sd_put_fp) == (size_t)dlen) {
+                                    sd_put_written += (uint32_t)dlen;
+                                    usj_write_bytes("NEXA_RESP:OK\n", 13);
+                                } else {
+                                    fclose(sd_put_fp);
+                                    sd_put_fp = NULL;
+                                    usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                                }
+                            }
+                        } else if (strcmp(line, "NEXA_CMD:SD_PUT_END") == 0) {
+                            mark_usb_data_now();
+                            if (sd_put_fp) {
+                                int rc = fclose(sd_put_fp);
+                                sd_put_fp = NULL;
+                                if (rc == 0) {
+                                    int rn = snprintf(txbuf, 128, "NEXA_RESP:OK %lu\n", (unsigned long)sd_put_written);
+                                    if (rn > 0) usj_write_bytes(txbuf, (size_t)rn);
+                                } else {
+                                    usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                                }
+                            } else {
+                                usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                            }
+                            sd_put_written = 0;
                         }
                     }
                 } else if (pos + 1 < 4096U) {
@@ -429,10 +729,10 @@ static void radxa_link_task(void *arg) {
                 default:
                     break;
             }
-        } else if (!link_ready && (probe_now || (now_ms - last_tx_ms) >= 1500ULL)) {
+        } else if (!link_ready && !sd_put_fp && (probe_now || (now_ms - last_tx_ms) >= 1500ULL)) {
             flen = nexa_radxa_build_hello_req(seq_id++, txbuf, 1024);
             last_tx_ms = now_ms;
-        } else if (link_ready && (probe_now || (now_ms - last_tx_ms) >= 1000ULL)) {
+        } else if (link_ready && !sd_put_fp && (probe_now || (now_ms - last_tx_ms) >= 1000ULL)) {
             flen = nexa_radxa_build_status_req(seq_id++, txbuf, 1024);
             last_tx_ms = now_ms;
         }
@@ -542,23 +842,51 @@ void app_main(void) {
 
     lvgl_port_lock(0);
     nexa_ui_init(&s_app, &s_hal);
+    nexa_power_status_t pst = s_app.last_power;
     s_ui_ready = true;
     lvgl_port_unlock();
 
+
     nexa_device_info_t info = {0};
     s_hal.get_device_info(s_hal.ctx, &info);
-    uint32_t dma_max_kb = (uint32_t)(heap_caps_get_largest_free_block(
-        MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024U);
-    ESP_LOGI(TAG, "NEXA ONE Standard v%s booted | Heap=%uKB | DMA_max=%uKB | PSRAM=%uKB | Flash=%uMB | SD=%s | Audio=%s",
+    uint32_t dma_max_kb = (uint32_t)(info.heap_largest_dma_bytes / 1024U);
+    ESP_LOGI(TAG,
+             "NEXA ONE Standard v%s booted | CPU=%uMHz | Reset=%s | Heap=%uKB (DMA=%uKB) | PSRAM=%uKB | Flash=%uMB | Touch=%s | SD=%s | Audio=%s | I2C=P4",
              info.fw_version,
+             (unsigned)info.cpu_freq_mhz,
+             info.reset_reason ? info.reset_reason : "Unknown",
              (unsigned)(info.heap_free_bytes / 1024U),
              (unsigned)dma_max_kb,
              (unsigned)(info.psram_total_bytes / 1024U),
              (unsigned)(info.flash_size_bytes / (1024U * 1024U)),
+             info.touch_available ? "OK" : "MISSING",
              info.sd_mounted ? "OK" : "MISSING",
              info.audio_available ? "OK" : "UNAVAILABLE");
+    ESP_LOGI(TAG,
+             "Power: VBAT=%ldmV (raw=%ld cal=%s est=%u%% full=%s low=%s) | USB=%s | CHRG_HW=%s",
+             (long)pst.vbat_mv,
+             (long)pst.adc_raw,
+             pst.adc_calibrated ? "YES" : "NO",
+             (unsigned)pst.est_pct,
+             pst.battery_full ? "YES" : "NO",
+             pst.low_battery ? "YES" : "NO",
+             pst.usb_connected ? "CONNECTED" : "DISCONNECTED",
+             pst.charging_hw_available ? "YES" : "N/A");
     fflush(stdout);
     esp_log_level_set("*", ESP_LOG_ERROR);
+
+    gpio_config_t boot_btn_cfg = {
+        .pin_bit_mask = 1ULL << GPIO_NUM_0,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    bool boot_ready = gpio_config(&boot_btn_cfg) == ESP_OK;
+    gpio_config_t irq = boot_btn_cfg;
+    irq.pin_bit_mask = 1ULL << ES3C35P_TOUCH_PIN_INT;
+    wake_ready = boot_ready && gpio_config(&irq) == ESP_OK && es3c35p_touch_is_available();
+    awake_until = mono_ms() + 5000;
 
     xTaskCreatePinnedToCore(radxa_link_task, "radxa_link", 6144, NULL, 2, NULL, 0);
 }

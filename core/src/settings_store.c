@@ -10,6 +10,9 @@
 #define KEY_OP_MODE    "op_mode"
 #define KEY_RX_TRANS   "rx_trans"
 #define KEY_AVATAR     "avatar"
+#define KEY_PWR_SAVE   "pwr_save"
+#define KEY_GPS_BAUD   "gps_baud"
+#define KEY_BAT_CAL    "bat_cal_mv"
 
 void nexa_settings_defaults(nexa_settings_t *s) {
     if (!s) {
@@ -24,6 +27,10 @@ void nexa_settings_defaults(nexa_settings_t *s) {
     s->op_mode = NEXA_MODE_STANDALONE;
     s->radxa_transport = 0;
     s->avatar_style = NEXA_AVATAR_AUTO;
+    s->power_saving = false;
+    s->aod_mode = NEXA_AOD_SMART;
+    s->gps_baud = 38400;
+    s->bat_cal_mv = 0;
 }
 
 void nexa_settings_sanitize(nexa_settings_t *s) {
@@ -33,8 +40,9 @@ void nexa_settings_sanitize(nexa_settings_t *s) {
     if ((int)s->theme < 0 || s->theme >= NEXA_THEME_COUNT) {
         s->theme = NEXA_THEME_SLATE_CYAN;
     }
-    if (s->screen_timeout_sec != 0 && s->screen_timeout_sec != 30 &&
-        s->screen_timeout_sec != 60 && s->screen_timeout_sec != 120) {
+    if (s->screen_timeout_sec != 0 && s->screen_timeout_sec != 15 &&
+        s->screen_timeout_sec != 30 && s->screen_timeout_sec != 60 &&
+        s->screen_timeout_sec != 120) {
         s->screen_timeout_sec = 60;
     }
     if (s->brightness_pct < 20) {
@@ -53,6 +61,15 @@ void nexa_settings_sanitize(nexa_settings_t *s) {
     }
     if (s->avatar_style >= NEXA_AVATAR_COUNT) {
         s->avatar_style = NEXA_AVATAR_AUTO;
+    }
+    if (s->gps_baud != 9600U && s->gps_baud != 38400U && s->gps_baud != 115200U) {
+        s->gps_baud = 38400U;
+    }
+    if ((unsigned)s->aod_mode > NEXA_AOD_ALWAYS) s->aod_mode = NEXA_AOD_OFF;
+    if (s->bat_cal_mv < -300) {
+        s->bat_cal_mv = -300;
+    } else if (s->bat_cal_mv > 300) {
+        s->bat_cal_mv = 300;
     }
 }
 
@@ -92,6 +109,18 @@ void nexa_settings_load(const nexa_hal_t *hal, nexa_settings_t *out) {
     if (hal->nvs_get_i32(hal->ctx, KEY_FLIP, &v) == NEXA_OK) {
         out->flip_screen = (v == 1);
     }
+    if (hal->nvs_get_i32(hal->ctx, KEY_PWR_SAVE, &v) == NEXA_OK) {
+        out->power_saving = (v != 0);
+    }
+    if (hal->nvs_get_i32(hal->ctx, KEY_GPS_BAUD, &v) == NEXA_OK) {
+        out->gps_baud = (uint32_t)v;
+    }
+    if (hal->nvs_get_i32(hal->ctx, KEY_BAT_CAL, &v) == NEXA_OK) {
+        out->bat_cal_mv = v >= -300 && v <= 300 ? (int16_t)v : 0;
+    }
+    nexa_err_t status = hal->nvs_get_i32(hal->ctx, "aod_mode", &v);
+    if (status == NEXA_OK) out->aod_mode = (unsigned)v <= NEXA_AOD_ALWAYS ? (nexa_aod_t)v : NEXA_AOD_OFF;
+    else if (status != NEXA_ERR_NOT_FOUND) out->aod_mode = NEXA_AOD_OFF;
     nexa_settings_sanitize(out);
 }
 
@@ -121,6 +150,14 @@ nexa_err_t nexa_settings_save(const nexa_hal_t *hal, const nexa_settings_t *s) {
 
     err = hal->nvs_set_i32(hal->ctx, KEY_FLIP, clean.flip_screen ? 1 : 0);
     if (err != NEXA_OK) return err;
+    err = hal->nvs_set_i32(hal->ctx, KEY_PWR_SAVE, clean.power_saving ? 1 : 0);
+    if (err != NEXA_OK) return err;
+    err = hal->nvs_set_i32(hal->ctx, KEY_GPS_BAUD, (int32_t)clean.gps_baud);
+    if (err != NEXA_OK) return err;
+    err = hal->nvs_set_i32(hal->ctx, "aod_mode", (int32_t)clean.aod_mode);
+    if (err != NEXA_OK) return err;
+    err = hal->nvs_set_i32(hal->ctx, KEY_BAT_CAL, (int32_t)clean.bat_cal_mv);
+    if (err != NEXA_OK) return err;
 
     if (hal->nvs_commit) {
         return hal->nvs_commit(hal->ctx);
@@ -135,6 +172,7 @@ void nexa_wake_guard_init(nexa_wake_guard_t *g, uint64_t now_ms) {
     g->asleep = false;
     g->swallow_until_release = false;
     g->last_activity_ms = now_ms;
+    g->sleep_entered_ms = 0;
 }
 
 void nexa_wake_guard_force_sleep(nexa_wake_guard_t *g) {
@@ -143,22 +181,37 @@ void nexa_wake_guard_force_sleep(nexa_wake_guard_t *g) {
     }
     g->asleep = true;
     g->swallow_until_release = false;
+    g->sleep_entered_ms = 0;
+}
+
+void nexa_wake_guard_force_sleep_at(nexa_wake_guard_t *g, uint64_t now_ms) {
+    if (!g) {
+        return;
+    }
+    g->asleep = true;
+    g->swallow_until_release = false;
+    g->sleep_entered_ms = now_ms;
 }
 
 void nexa_wake_guard_process(nexa_wake_guard_t *g, uint64_t now_ms,
                              uint16_t timeout_sec, bool pressed,
                              bool *out_sleep_changed, bool *out_pass_to_ui) {
     if (out_sleep_changed) *out_sleep_changed = false;
-    if (out_pass_to_ui) *out_pass_to_ui = !g->asleep;
+    if (out_pass_to_ui) *out_pass_to_ui = g && !g->asleep;
     if (!g) {
         return;
     }
 
     if (g->asleep) {
         if (pressed) {
+            if (g->sleep_entered_ms > 0ULL && now_ms < g->sleep_entered_ms + 350ULL) {
+                if (out_pass_to_ui) *out_pass_to_ui = false;
+                return;
+            }
             g->asleep = false;
             g->swallow_until_release = true;
             g->last_activity_ms = now_ms;
+            g->sleep_entered_ms = 0;
             if (out_sleep_changed) *out_sleep_changed = true;
             if (out_pass_to_ui) *out_pass_to_ui = false;
         } else {

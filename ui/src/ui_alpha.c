@@ -222,6 +222,10 @@ static const char *ALPHA_SLEEP[16] = {
     "................"
 };
 
+static void release_canvas(lv_event_t *e) {
+    lv_draw_buf_destroy(lv_event_get_user_data(e));
+}
+
 lv_obj_t *nexa_alpha_create(lv_obj_t *parent, int scale) {
     if (scale < 1) scale = 1;
     int px = 16 * scale;
@@ -229,6 +233,7 @@ lv_obj_t *nexa_alpha_create(lv_obj_t *parent, int scale) {
     lv_draw_buf_t *dbuf = lv_draw_buf_create((uint32_t)px, (uint32_t)px, LV_COLOR_FORMAT_RGB565, 0);
     if (dbuf) {
         lv_canvas_set_draw_buf(canvas, dbuf);
+        lv_obj_add_event_cb(canvas, release_canvas, LV_EVENT_DELETE, dbuf);
     }
     lv_obj_set_size(canvas, px, px);
     return canvas;

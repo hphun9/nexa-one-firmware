@@ -91,6 +91,92 @@ static int save_view(const char *dir, const char *name) {
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "Map test failed at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
+static bool wall_ready(void *ctx, int64_t *epoch, bool *synced) {
+    (void)ctx; *epoch = 1797685739; *synced = true; return true;
+}
+static nexa_err_t failed_commit(void *ctx) { (void)ctx; return NEXA_ERR_IO; }
+static uint64_t test_now = 1000;
+static uint8_t test_bl;
+static uint64_t test_ms(void *ctx) { (void)ctx; return test_now; }
+static void test_backlight(void *ctx, uint8_t pct) { (void)ctx; test_bl = pct; }
+
+static int probe_mv, lamp_r, lamp_g, lamp_b;
+static void observe_lamp(void *ctx, uint8_t r, uint8_t g, uint8_t b) {
+    (void)ctx; lamp_r = r; lamp_g = g; lamp_b = b;
+}
+static bool violet(void) { return lamp_r && !lamp_g && lamp_b; }
+static nexa_err_t probe_power(void *ctx, nexa_power_status_t *out) {
+    (void)ctx;
+    *out = (nexa_power_status_t){.vbat_mv=probe_mv, .before_trim_mv=probe_mv,
+                                .adc_calibrated=true, .sample_ms=test_now};
+    nexa_power_eval(out);
+    return NEXA_OK;
+}
+static int test_volume, previews, alert_beeps;
+static bool test_muted;
+static void observe_volume(void *ctx, uint8_t v, bool muted) {
+    (void)ctx; test_volume = v; test_muted = muted;
+}
+static bool preview_busy;
+static bool observe_preview(void *ctx) {
+    (void)ctx;
+    if (preview_busy) return false;
+    ++previews;
+    return true;
+}
+static void observe_tone(void *ctx, uint16_t hz, uint16_t ms) {
+    (void)ctx; (void)hz; (void)ms; ++alert_beeps;
+}
+static bool has_codec(void *ctx, char *reason, size_t size) {
+    (void)ctx; (void)reason; (void)size; return true;
+}
+static bool capturing;
+static int sends, scans, cleared;
+static uint8_t level;
+static char saved_example[640], saved_api[640];
+static nexa_err_t start_fixture(void *ctx) { (void)ctx; capturing=true; return NEXA_OK; }
+static nexa_err_t stop_fixture(void *ctx,uint32_t *size) {
+    (void)ctx; capturing=false; if (size) *size=32000; return NEXA_OK;
+}
+static void status_fixture(void *ctx,bool *on,uint32_t *ms,uint8_t *l,uint32_t *bytes) {
+    (void)ctx; *on=capturing; *ms=1000; *l=level; *bytes=32000;
+}
+static void pcm_fixture(const uint8_t **out,uint32_t *size) {
+    static int16_t frames[16000];
+    for (int i=0;i<16000;i++) frames[i]=(i%60)*120-3600;
+    *out=(uint8_t*)frames; *size=sizeof(frames);
+}
+static void clear_fixture(void) { cleared++; }
+static bool send_fixture(const bot_api_t *cfg,const uint8_t *pcm,size_t len) {
+    if (!bot_valid(cfg) || !pcm || len!=32000) return false;
+    sends++; return true;
+}
+static bool recv_fixture(char *out,size_t cap) { snprintf(out,cap,"Test API"); return true; }
+static void wifi_fixture(void *ctx,nexa_wifi_status_t *s) { (void)ctx; s->sta_connected=true; }
+static nexa_err_t get_fixture(void *ctx,const char *key,char *out,size_t cap) {
+    (void)ctx;
+    const char *s=!strcmp(key,"alpha_hi")?saved_example:!strcmp(key,"alpha_api1")?saved_api:NULL;
+    if (!s) return NEXA_ERR_NOT_FOUND;
+    snprintf(out,cap,"%s",s);return NEXA_OK;
+}
+static nexa_err_t put_fixture(void *ctx,const char *key,const char *text) {
+    (void)ctx;
+    char *s=!strcmp(key,"alpha_hi")?saved_example:!strcmp(key,"alpha_api1")?saved_api:NULL;
+    if (!s) return NEXA_ERR_IO;
+    snprintf(s,640,"%s",text);return NEXA_OK;
+}
+static nexa_err_t commit_fixture(void *ctx) { (void)ctx; return NEXA_OK; }
+static int scan_fixture(void *ctx,uint8_t addr) {
+    (void)ctx; if (addr<8 || addr>=120 || addr==0x55 || addr==0x18) return -1;
+    scans++;return addr==0x3c;
+}
+static lv_obj_t *child_type(lv_obj_t *parent,const lv_obj_class_t *type) {
+    for (unsigned i=0;i<lv_obj_get_child_count(parent);i++) {
+        lv_obj_t *o=lv_obj_get_child(parent,(int)i);
+        if (lv_obj_check_type(o,type)) return o;
+    }
+    return NULL;
+}
 static int test_map(nexa_hal_t *hal, const char *dir) {
     lv_display_t *disp = lv_display_create(320, 480);
     static uint16_t buf[480 * 20];
@@ -101,11 +187,110 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     lv_indev_set_type(mouse, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(mouse, read_pointer);
     lv_indev_set_mode(mouse, LV_INDEV_MODE_EVENT);
+    hal->monotonic_ms = test_ms;
+    hal->set_backlight = test_backlight;
     nexa_ui_app_t app;
     nexa_ui_init(&app, hal);
     nexa_ui_navigate(&app, NEXA_SCREEN_LAUNCHER);
     lv_refr_now(NULL);
     CHECK(save_view(dir, "launcher") == 0);
+    CHECK(find_btn_with_label(app.content_area, "Radxa USB"));
+    tap(mouse,70,208);
+    CHECK(find_btn_with_label(app.content_area,"Radxa Zero 3W"));
+    CHECK(save_view(dir,"mirror-wait")==0);
+    uint32_t prev_frame, epoch = nexa_mirror_get(&app,&prev_frame);
+    CHECK(epoch && !prev_frame);
+    static uint16_t example[480*320];
+    for (int i=0;i<480*320;i++) example[i]=(i%480)<240 ? 0xf800 : 0x07e0;
+    CHECK(!nexa_mirror_present(&app,epoch+1,9,example,sizeof(example)));
+    CHECK(!nexa_mirror_present(&app,epoch,9,example,sizeof(example)-1));
+    CHECK(nexa_mirror_present(&app,epoch,9,example,sizeof(example)));
+    CHECK(nexa_mirror_get(&app,&prev_frame)==epoch && prev_frame==9);
+    lv_refr_now(NULL);
+    CHECK(save_view(dir,"mirror-frame")==0);
+    nexa_mirror_tick(&app,test_now+4600);
+    CHECK(nexa_mirror_get(&app,&prev_frame)==epoch && !prev_frame);
+    lv_refr_now(NULL);
+    tap(mouse,230,175);
+    CHECK(app.current_screen==NEXA_SCREEN_LAUNCHER);
+    CHECK(!nexa_mirror_present(&app,epoch,10,example,sizeof(example)));
+    puts("[PASS] USB view: opt-in, frame, stale session, timeout, local exit");
+    CHECK(!find_btn_with_label(app.content_area, "Calc"));
+    CHECK(find_btn_with_label(app.content_area, "I2C"));
+    tap(mouse, 68, 122);
+    CHECK(app.current_screen == NEXA_SCREEN_VOICE);
+    CHECK(find_btn_with_label(app.content_area, "Học mẫu"));
+    CHECK(find_btn_with_label(app.content_area, "Nói"));
+    CHECK(find_btn_with_label(app.content_area, "Local"));
+    CHECK(save_view(dir,"alpha") == 0);
+    tap(mouse,415,66);
+    CHECK(find_btn_with_label(app.content_area,"API key"));
+    CHECK(save_view(dir,"api") == 0);
+    tap(mouse,425,296);
+    CHECK(find_btn_with_label(app.content_area,"Local"));
+    tap(mouse,86,295);
+    CHECK(find_btn_with_label(app.content_area, "Mấy giờ rồi?"));
+    CHECK(save_view(dir,"teach") == 0);
+    nexa_hal_t original=*hal;
+    hal->audio_voice_start=start_fixture; hal->audio_voice_stop=stop_fixture;
+    hal->audio_voice_status=status_fixture; hal->bot_pcm=pcm_fixture; hal->bot_clear=clear_fixture;
+    hal->bot_send=send_fixture; hal->bot_result=recv_fixture; hal->wifi_get_status=wifi_fixture;
+    hal->nvs_get_str=get_fixture; hal->nvs_set_str=put_fixture; hal->nvs_commit=commit_fixture;
+    hal->i2c_probe=scan_fixture;
+    tap(mouse,110,115);
+    CHECK(capturing);
+    level=40; nexa_bot_tick(&app,test_now+400); level=0; nexa_bot_tick(&app,test_now+1500);
+    CHECK(!capturing && cleared==1 && !sends && saved_example[0]);
+    nexa_ui_navigate(&app,NEXA_SCREEN_LAUNCHER);
+    nexa_ui_navigate(&app,NEXA_SCREEN_VOICE); lv_refr_now(NULL);
+    tap(mouse,230,292); tap(mouse,230,292);
+    CHECK(!capturing && !sends && find_btn_with_label(app.content_area,"Chào cậu! Tớ là Alpha. Hôm nay cậu thế nào?"));
+    tap(mouse,230,292); CHECK(capturing);
+    nexa_bot_tick(&app,test_now+4001);CHECK(!capturing && !sends);
+    lv_refr_now(NULL);
+    tap(mouse,410,67);
+    const char *data[]={"https://example.invalid/v1/chat/completions","demo/audio","test-only"};
+    for (int j=0;j<3;j++) {
+        tap(mouse,84,112+j*55);
+        lv_obj_t *field=child_type(app.content_area,&lv_textarea_class);
+        lv_obj_t *keyboard=child_type(app.content_area,&lv_keyboard_class);
+        CHECK(field && keyboard);
+        if (j==2) CHECK(lv_textarea_get_password_mode(field));
+        lv_textarea_set_text(field,data[j]);
+        lv_obj_send_event(keyboard,LV_EVENT_READY,NULL);lv_refr_now(NULL);
+    }
+    CHECK(find_btn_with_label(app.content_area,"Dùng tạm"));
+    tap(mouse,290,290); CHECK(saved_api[0]);
+    tap(mouse,410,67); tap(mouse,84,222);
+    lv_obj_t *key_field=child_type(app.content_area,&lv_textarea_class);
+    CHECK(key_field && !lv_textarea_get_text(key_field)[0]);
+    lv_textarea_set_text(key_field,"rotate-only");
+    lv_obj_send_event(child_type(app.content_area,&lv_keyboard_class),LV_EVENT_READY,NULL);lv_refr_now(NULL);
+    tap(mouse,135,290);CHECK(!strstr(saved_api,"rotate-only") && strstr(saved_api,"test-only"));
+    CHECK(!capturing && find_btn_with_label(app.content_area,"Dùng tạm. Khi thoát hoặc khóa, trở về cấu hình đã lưu."));
+    nexa_ui_navigate(&app,NEXA_SCREEN_VOICE);lv_refr_now(NULL);
+    CHECK(find_btn_with_label(app.content_area,"Local"));
+    tap(mouse,60,65);tap(mouse,226,287);tap(mouse,226,287);
+    CHECK(!sends && find_btn_with_label(app.content_area,"Gửi"));
+    tap(mouse,65,288); CHECK(!sends && !capturing);
+    tap(mouse,226,287);tap(mouse,226,287);tap(mouse,226,287);
+    CHECK(sends==1);nexa_bot_tick(&app,test_now+2500);lv_refr_now(NULL);
+    CHECK(find_btn_with_label(app.content_area,"Test API"));
+    tap(mouse,226,287);CHECK(capturing);
+    nexa_ui_toggle_screen_off(&app); CHECK(!capturing && sends==1);
+    CHECK(app.wake_guard.asleep);
+    nexa_ui_toggle_screen_off(&app);
+    CHECK(app.current_screen==NEXA_SCREEN_VOICE && !app.wake_guard.asleep);
+    lv_refr_now(NULL);
+    CHECK(find_btn_with_label(app.content_area,"Local"));
+    nexa_ui_navigate(&app,NEXA_SCREEN_I2C);lv_refr_now(NULL);tap(mouse,243,273);
+    CHECK(scans==110 && find_btn_with_label(app.content_area,"0x3C "));
+    CHECK(save_view(dir,"bus-test")==0);
+    *hal=original;
+    printf("[PASS] Bot: learn, reload, silence stop, local, HTTPS opt-in, cancel, lock, I2C exclusions\n");
+
+    nexa_ui_navigate(&app, NEXA_SCREEN_LAUNCHER);
+    lv_refr_now(NULL);
     tap(mouse, 300, 180);
     CHECK(app.current_screen == NEXA_SCREEN_MAP);
     CHECK(save_view(dir, "map") == 0);
@@ -149,6 +334,239 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     nexa_ui_navigate(&app, NEXA_SCREEN_SETTINGS);
     lv_refr_now(NULL);
     CHECK(save_view(dir, "settings") == 0);
+    hal->audio_set_volume = observe_volume;
+    hal->audio_play_beep = observe_tone;
+    hal->audio_preview = observe_preview;
+    hal->audio_is_available = has_codec;
+    CHECK(app.settings.volume_pct == 75 && !app.settings.audio_muted);
+    tap(mouse, 40, 223);
+    CHECK(app.settings.volume_pct == 70 && test_volume == 70 && !test_muted);
+    tap(mouse, 249, 223);
+    CHECK(test_volume == 75 && app.settings.volume_pct == 75);
+    nexa_err_t (*good_commit)(void *) = hal->nvs_commit;
+    hal->nvs_commit = failed_commit;
+    tap(mouse, 40, 223);
+    CHECK(app.settings.volume_pct == 75 && test_volume == 75);
+    hal->nvs_commit = good_commit;
+    for (int i=0; i<17; ++i) tap(mouse, 40, 223);
+    CHECK(test_volume == 0 && test_muted && !app.settings.audio_muted);
+    tap(mouse, 335, 154);
+    CHECK(previews == 0);
+    tap(mouse, 249, 223);
+    tap(mouse, 50, 273);
+    CHECK(test_volume == 5 && test_muted && app.settings.audio_muted);
+    tap(mouse, 249, 223);
+    tap(mouse, 335, 154);
+    CHECK(test_volume == 10 && test_muted && previews == 0);
+    nexa_settings_t saved_sound;
+    nexa_settings_load(hal, &saved_sound);
+    CHECK(saved_sound.audio_muted && saved_sound.volume_pct == 10);
+    tap(mouse, 50, 273);
+    tap(mouse, 335, 154);
+    CHECK(!alert_beeps && previews == 1 && !test_muted);
+    preview_busy = true;
+    tap(mouse, 335, 154);
+    CHECK(!alert_beeps && previews == 1 && find_btn_with_label(app.content_area, "Đang bận"));
+    preview_busy = false;
+    for (int i=0; i<21; ++i) tap(mouse, 249, 223);
+    CHECK(test_volume == 100 && !test_muted && previews == 1);
+    pointer(mouse, 205, 232, true);
+    pointer(mouse, 145, 232, true);
+    pointer(mouse, 145, 232, false);
+    CHECK(test_volume >= 45 && test_volume <= 55);
+    nexa_settings_load(hal, &saved_sound);
+    CHECK(!saved_sound.audio_muted && saved_sound.volume_pct == test_volume);
+    puts("[PASS] speaker +/- limits, slider, mute, opt-in preview, rollback and reload");
+    nexa_err_t (*saved_power)(void *, nexa_power_status_t *) = hal->power_get_status;
+    hal->power_get_status = probe_power;
+    hal->set_rgb = observe_lamp;
+    const char *outcomes[] = {"Điện áp tăng", "Ít thay đổi", "Điện áp giảm"};
+    for (int j=0; j<3; ++j) {
+        probe_mv = 3890;
+        tap(mouse, 422, 156);
+        CHECK(violet());
+        for (int i=1; i<=90; ++i) {
+            test_now += 1000;
+            probe_mv = 3890 + (1-j) * (i / 3);
+            nexa_ui_tick(&app);
+            CHECK(!app.wake_guard.asleep);
+            if (i == 35 && j == 0) {
+                lv_refr_now(NULL);
+                CHECK(save_view(dir, "led-run") == 0);
+            }
+        }
+        CHECK(!violet() && find_btn_with_label(app.content_area, outcomes[j]));
+        if (!j) {
+            lv_refr_now(NULL);
+            CHECK(save_view(dir, "led-result") == 0);
+        }
+        tap(mouse, 405, 60);
+    }
+    tap(mouse, 422, 156);
+    CHECK(violet());
+    tap(mouse, 405, 60);
+    CHECK(!violet());
+    tap(mouse, 422, 156);
+    CHECK(violet());
+    probe_mv = -1;
+    test_now += 1200;
+    nexa_ui_tick(&app);
+    CHECK(!violet() && find_btn_with_label(app.content_area, "Lỗi ADC"));
+    tap(mouse, 405, 60);
+    probe_mv = 3900;
+    app.auto_rules_mask &= ~NEXA_RULE_ALARM_RGB;
+    tap(mouse, 422, 156);
+    CHECK(violet());
+    app.clock.alarm_ringing = true;
+    test_now += 1000;
+    nexa_ui_tick(&app);
+    CHECK(!violet());
+    app.clock.alarm_ringing = false;
+    tap(mouse, 405, 60);
+    probe_mv = 3450;
+    tap(mouse, 422, 156);
+    CHECK(!violet() && lamp_r && find_btn_with_label(app.content_area, "Pin yếu"));
+    tap(mouse, 405, 60);
+    probe_mv = 3900;
+    tap(mouse, 422, 156);
+    CHECK(violet());
+    test_now += 5000;
+    nexa_ui_tick(&app);
+    CHECK(!violet() && find_btn_with_label(app.content_area, "Đã dừng"));
+    tap(mouse, 405, 60);
+    probe_mv = 3900;
+    tap(mouse, 422, 156);
+    CHECK(violet());
+    nexa_ui_toggle_screen_off(&app);
+    CHECK(!violet() && app.wake_guard.asleep);
+    nexa_ui_toggle_screen_off(&app);
+    nexa_ui_navigate(&app, NEXA_SCREEN_SETTINGS);
+    lv_refr_now(NULL);
+    tap(mouse, 422, 156);
+    CHECK(violet());
+    nexa_ui_navigate(&app, NEXA_SCREEN_LAUNCHER);
+    CHECK(!violet());
+    nexa_ui_sample_power(&app, test_now);
+    app.last_power.voltage_rising = true;
+    nexa_ui_tick(&app);
+    CHECK(lamp_r && !lamp_g && !lamp_b);
+    test_now += 600;
+    nexa_ui_tick(&app);
+    CHECK(!lamp_r && !lamp_g && !lamp_b);
+    hal->power_get_status = saved_power;
+    nexa_ui_navigate(&app, NEXA_SCREEN_SETTINGS);
+    lv_refr_now(NULL);
+    puts("[PASS] 90s LED check, rising/steady/falling, cancel, ADC error, lock and exit");
+    tap(mouse, 230, 273);
+    CHECK(app.wake_guard.asleep && app.idle_mode == NEXA_AOD_ECO && test_bl == 3);
+    CHECK(!strcmp(lv_label_get_text(app.aod.face), "--:--"));
+    CHECK(save_view(dir, "aod-unset") == 0);
+    hal->net_get_wall_epoch = wall_ready;
+    nexa_ui_tick(&app);
+    CHECK(!strcmp(lv_label_get_text(app.aod.face), "20:08"));
+    lv_refr_now(NULL);
+    CHECK(save_view(dir, "aod") == 0);
+    CHECK(app.clock.ntp_synced);
+    test_now += 1000;
+    nexa_ui_tick(&app);
+    CHECK(!strcmp(lv_label_get_text(app.aod.face), "20:09"));
+    CHECK(!nexa_ui_on_touch_activity(&app, true));
+    CHECK(app.wake_guard.asleep && test_bl == 3);
+    test_now += 65;
+    CHECK(!nexa_ui_on_touch_activity(&app,false));
+    test_now += 130;
+    CHECK(!nexa_ui_on_touch_activity(&app,true));
+    CHECK(!app.wake_guard.asleep && test_bl > 3);
+    nexa_ui_tick(&app);
+    CHECK(!nexa_ui_on_touch_activity(&app, true));
+    CHECK(!nexa_ui_on_touch_activity(&app, false));
+    CHECK(nexa_ui_on_touch_activity(&app, true));
+    nexa_ui_on_touch_activity(&app, false);
+    test_now += 60000;
+    nexa_ui_tick(&app);
+    CHECK(app.wake_guard.asleep && app.idle_mode == NEXA_AOD_ECO && test_bl == 3);
+    test_now += 14999;
+    nexa_ui_tick(&app);
+    CHECK(test_bl == 3);
+    ++test_now;
+    nexa_ui_tick(&app);
+    CHECK(test_bl == 0 && app.wake_guard.asleep);
+    CHECK(!nexa_ui_on_touch_activity(&app,true));
+    test_now += 600; CHECK(!nexa_ui_on_touch_activity(&app,true));
+    test_now += 55; CHECK(!nexa_ui_on_touch_activity(&app,false));
+    test_now += 180; CHECK(!nexa_ui_on_touch_activity(&app,true));
+    CHECK(app.wake_guard.asleep && !test_bl);
+    test_now += 40; CHECK(!nexa_ui_on_touch_activity(&app,false));
+    test_now += 10; CHECK(!nexa_ui_on_touch_activity(&app,true));
+    test_now += 40; CHECK(!nexa_ui_on_touch_activity(&app,false));
+    test_now += 900; CHECK(!nexa_ui_on_touch_activity(&app,true));
+    CHECK(app.wake_guard.asleep && !test_bl);
+    test_now += 50; CHECK(!nexa_ui_on_touch_activity(&app,false));
+    test_now += 150; CHECK(!nexa_ui_on_touch_activity(&app,true));
+    CHECK(!nexa_ui_on_touch_activity(&app,false));
+    puts("[PASS] Dark: single, hold, bounce and stale rejected; double consumed");
+    CHECK(test_bl > 3 && !app.wake_guard.asleep);
+    puts("[PASS] Smart lock, minute rollover, wake gesture, idle Eco deadline");
+    CHECK(nexa_ui_on_touch_activity(&app, true));
+    pointer(mouse, 50, 273, true);
+    bool muted_before = app.settings.audio_muted;
+    nexa_ui_toggle_screen_off(&app);
+    test_now += 1000;
+    CHECK(!nexa_ui_on_touch_activity(&app, true) && app.wake_guard.asleep);
+    pointer(mouse, 50, 273, false);
+    CHECK(!nexa_ui_on_touch_activity(&app, false) && app.settings.audio_muted == muted_before);
+    app.last_power.before_trim_mv = 3650;
+    nexa_aod_tick(&app, test_now);
+    CHECK(test_bl == 0 && app.idle_mode == NEXA_AOD_OFF);
+    nexa_ui_toggle_screen_off(&app);
+    nexa_ui_toggle_screen_off(&app);
+    CHECK(test_bl == 3);
+    app.last_power.vbat_valid = false;
+    nexa_aod_tick(&app, test_now);
+    CHECK(test_bl == 0 && app.wake_guard.asleep);
+    nexa_ui_toggle_screen_off(&app);
+    puts("[PASS] held touch, raw low guard and invalid ADC");
+    tap(mouse, 334, 286);
+    CHECK(find_btn_with_label(app.content_area, "Calibrate"));
+    CHECK(save_view(dir, "preferences") == 0);
+    nexa_err_t (*commit)(void *) = hal->nvs_commit;
+    hal->nvs_commit = failed_commit;
+    tap(mouse, 181, 103);
+    CHECK(app.settings.aod_mode == NEXA_AOD_SMART);
+    hal->nvs_commit = commit;
+    tap(mouse, 181, 103);
+    CHECK(app.settings.aod_mode == NEXA_AOD_ECO);
+    tap(mouse, 301, 103);
+    CHECK(app.settings.aod_mode == NEXA_AOD_ALWAYS);
+    nexa_ui_toggle_screen_off(&app);
+    test_now += 61000;
+    nexa_ui_tick(&app);
+    CHECK(app.idle_mode == NEXA_AOD_ALWAYS && test_bl == 3);
+    nexa_ui_toggle_screen_off(&app);
+    tap(mouse, 409, 103);
+    CHECK(app.settings.aod_mode == NEXA_AOD_OFF);
+    nexa_ui_toggle_screen_off(&app);
+    CHECK(test_bl == 0 && app.wake_guard.asleep);
+    nexa_ui_toggle_screen_off(&app);
+    tap(mouse, 68, 103);
+    CHECK(app.settings.aod_mode == NEXA_AOD_SMART);
+    tap(mouse, 385, 225);
+    CHECK(save_view(dir, "meter") == 0);
+    tap(mouse, 399, 185);
+    tap(mouse, 383, 273);
+    nexa_settings_t check_power;
+    nexa_settings_load(hal, &check_power);
+    CHECK(check_power.bat_cal_mv == 10 && check_power.aod_mode == NEXA_AOD_SMART);
+    CHECK(app.last_power.vbat_mv == 4130 && app.last_power.before_trim_mv == 4120);
+    tap(mouse, 385, 225);
+    tap(mouse, 399, 185);
+    test_now += 60001;
+    tap(mouse, 383, 273);
+    CHECK(app.settings.bat_cal_mv == 10);
+    tap(mouse, 199, 273);
+    CHECK(app.settings.bat_cal_mv == 0 && app.last_power.vbat_mv == 4120);
+    tap(mouse, 410, 61);
+    puts("[PASS] 4 modes, meter, trim readback, stale reference and reset");
     tap(mouse, 380, 210);
     CHECK(lv_display_get_rotation(NULL) == LV_DISPLAY_ROTATION_90);
     nexa_settings_t stored;
@@ -156,6 +574,33 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(stored.flip_screen);
     tap(mouse, 32, 18);
     CHECK(app.current_screen == NEXA_SCREEN_LAUNCHER);
+    CHECK(find_btn_with_label(app.content_area, "Radxa USB"));
+    tap(mouse,70,208);
+    CHECK(find_btn_with_label(app.content_area,"Radxa Zero 3W"));
+    CHECK(nexa_mirror_get(&app,&prev_frame) != epoch);
+    CHECK(!nexa_mirror_present(&app,epoch,10,example,sizeof(example)));
+    nexa_ui_enter_screen_off(&app);
+    CHECK(app.current_screen==NEXA_SCREEN_LAUNCHER && !nexa_mirror_get(&app,&prev_frame));
+    nexa_ui_wake_screen(&app);
+    lv_refr_now(NULL);
+    CHECK(!find_btn_with_label(app.content_area, "Calc"));
+    CHECK(find_btn_with_label(app.content_area, "I2C"));
+    tap(mouse, 68, 122);
+    CHECK(app.current_screen == NEXA_SCREEN_VOICE);
+    CHECK(find_btn_with_label(app.content_area, "Học mẫu"));
+    CHECK(find_btn_with_label(app.content_area, "Nói"));
+    CHECK(find_btn_with_label(app.content_area, "Local"));
+    CHECK(save_view(dir,"alpha") == 0);
+    tap(mouse,415,66);
+    CHECK(find_btn_with_label(app.content_area,"API key"));
+    CHECK(save_view(dir,"api") == 0);
+    tap(mouse,425,296);
+    CHECK(find_btn_with_label(app.content_area,"Local"));
+    tap(mouse,86,295);
+    CHECK(find_btn_with_label(app.content_area, "Mấy giờ rồi?"));
+    CHECK(save_view(dir,"teach") == 0);
+    nexa_ui_navigate(&app, NEXA_SCREEN_LAUNCHER);
+    lv_refr_now(NULL);
     tap(mouse, 300, 180);
     CHECK(app.current_screen == NEXA_SCREEN_MAP);
     tap(mouse, 455, 24);
@@ -195,21 +640,6 @@ static int run_headless_screenshots(nexa_hal_t *hal, const char *out_dir) {
     capture_screen(&app, NEXA_SCREEN_LAUNCHER, out_dir, "launcher.png");
 
     capture_screen(&app, NEXA_SCREEN_MAP, out_dir, "map.png");
-
-    nexa_focus_set_test_mode(&app.focus, true);
-    nexa_focus_start_or_resume(&app.focus, hal->monotonic_ms(hal->ctx));
-    capture_screen(&app, NEXA_SCREEN_FOCUS, out_dir, "focus.png");
-
-    capture_screen(&app, NEXA_SCREEN_DEVICE, out_dir, "device.png");
-
-    nexa_calc_input_digit(&app.calc, '4');
-    nexa_calc_input_digit(&app.calc, '2');
-    nexa_calc_input_dot(&app.calc);
-    nexa_calc_input_digit(&app.calc, '5');
-    nexa_calc_set_op(&app.calc, NEXA_CALC_OP_MUL);
-    nexa_calc_input_digit(&app.calc, '2');
-    nexa_calc_equals(&app.calc);
-    capture_screen(&app, NEXA_SCREEN_CALC, out_dir, "calculator.png");
 
     capture_screen(&app, NEXA_SCREEN_FILES, out_dir, "files.png");
     {
@@ -275,83 +705,9 @@ static int run_headless_screenshots(nexa_hal_t *hal, const char *out_dir) {
     if (hal->net_sync_ntp) (void)hal->net_sync_ntp(hal->ctx);
     capture_screen(&app, NEXA_SCREEN_CLOCK, out_dir, "clock.png");
     capture_screen(&app, NEXA_SCREEN_MUSIC, out_dir, "music.png");
-    if (hal->net_weather_start) (void)hal->net_weather_start(hal->ctx, "10.8231", "106.6297", "Ho Chi Minh");
-    capture_screen(&app, NEXA_SCREEN_WEATHER, out_dir, "weather.png");
     capture_screen(&app, NEXA_SCREEN_VOICE, out_dir, "voice.png");
-    {
-        lv_obj_t *abtn = find_btn_with_label(app.content_area, "Ask Text");
-        if (abtn) {
-            lv_obj_send_event(abtn, LV_EVENT_CLICKED, NULL);
-            pump_lvgl(200);
-            lv_refr_now(NULL);
-            char vp[512];
-            snprintf(vp, sizeof(vp), "%s/voice_ask.png", out_dir);
-            if (nexa_write_png_rgb565(vp, g_fb, NEXA_SCREEN_WIDTH, NEXA_SCREEN_HEIGHT) == 0) {
-                printf("[SCREENSHOT] Saved %s\n", vp);
-            }
-            if (app.back_override_cb) {
-                (void)app.back_override_cb(&app);
-                pump_lvgl(100);
-            }
-        }
-    }
-    capture_screen(&app, NEXA_SCREEN_IOT, out_dir, "iot.png");
-    if (hal->uart_open) (void)hal->uart_open(hal->ctx, 115200);
-    capture_screen(&app, NEXA_SCREEN_SERIAL, out_dir, "serial.png");
-    capture_screen(&app, NEXA_SCREEN_GPIO, out_dir, "gpio.png");
-    capture_screen(&app, NEXA_SCREEN_GAMES, out_dir, "games.png");
-    capture_screen(&app, NEXA_SCREEN_TORCH, out_dir, "torch.png");
-    if (hal->radxa_probe_nonblocking) {
-        char msg[64];
-        (void)hal->radxa_probe_nonblocking(hal->ctx, 0, msg, sizeof(msg));
-    }
-    capture_screen(&app, NEXA_SCREEN_LAUNCHER, out_dir, "launcher_orb.png");
-
-    app.radxa_tab = 0;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa.png");
-
-    if (hal->radxa_ai_ask) (void)hal->radxa_ai_ask(hal->ctx, "Check Radxa health", false);
-    app.radxa_tab = 1;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa_ai.png");
-
-    if (hal->radxa_term_exec) (void)hal->radxa_term_exec(hal->ctx, "ip -br a && df -h /");
-    app.radxa_tab = 2;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa_term.png");
-    {
-        lv_obj_t *tbtn = find_btn_with_label(app.content_area, "$ Tap here to type command...");
-        if (tbtn) {
-            lv_obj_send_event(tbtn, LV_EVENT_CLICKED, NULL);
-            pump_lvgl(200);
-            lv_refr_now(NULL);
-            char kp[512];
-            snprintf(kp, sizeof(kp), "%s/radxa_term_kb.png", out_dir);
-            if (nexa_write_png_rgb565(kp, g_fb, NEXA_SCREEN_WIDTH, NEXA_SCREEN_HEIGHT) == 0) {
-                printf("[SCREENSHOT] Saved %s\n", kp);
-            }
-            if (app.back_override_cb) {
-                (void)app.back_override_cb(&app);
-                pump_lvgl(100);
-            }
-        }
-    }
-
-    if (hal->radxa_tasks_fetch) (void)hal->radxa_tasks_fetch(hal->ctx, "projects");
-    if (hal->ble_start_scan) (void)hal->ble_start_scan(hal->ctx);
-    capture_screen(&app, NEXA_SCREEN_BT, out_dir, "bt.png");
-
-    app.radxa_net_subtab = 0;
-    app.radxa_tab = 3;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa_net.png");
-
-    app.radxa_net_subtab = 1;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa_net_bt.png");
-
-    app.radxa_tab = 4;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa_tasks.png");
-
-    if (hal->radxa_files_list) (void)hal->radxa_files_list(hal->ctx, "/home/radxa");
-    app.radxa_tab = 5;
-    capture_screen(&app, NEXA_SCREEN_RADXA, out_dir, "radxa_files.png");
+    capture_screen(&app, NEXA_SCREEN_I2C, out_dir, "i2c.png");
+    capture_screen(&app, NEXA_SCREEN_DIAG, out_dir, "diag.png");
 
     return 0;
 }

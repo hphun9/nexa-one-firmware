@@ -66,11 +66,35 @@ static void on_touch_test_btn(lv_event_t *e) {
     if (app) nexa_ui_navigate(app, NEXA_SCREEN_TOUCH_TEST);
 }
 
+static void on_open_diag_btn(lv_event_t *e) {
+    nexa_ui_app_t *app = (nexa_ui_app_t *)lv_event_get_user_data(e);
+    if (app) nexa_ui_navigate(app, NEXA_SCREEN_DIAG);
+}
+
+static void on_rgb_auto_btn(lv_event_t *e) {
+    nexa_ui_app_t *app = (nexa_ui_app_t *)lv_event_get_user_data(e);
+    if (!app) return;
+    device_ctx_t *ctx = (device_ctx_t *)app->screen_ctx;
+    app->led_manual_override = false;
+    uint8_t r = 0, g = 0, b = 0;
+    app->led_policy_state = nexa_power_compute_led(&app->last_power, &r, &g, &b);
+    app->last_rgb_r = r;
+    app->last_rgb_g = g;
+    app->last_rgb_b = b;
+    if (app->hal && app->hal->set_rgb) {
+        app->hal->set_rgb(app->hal->ctx, r, g, b);
+    }
+    if (ctx) {
+        lv_label_set_text(ctx->lbl_rgb_status, "LED: Auto Policy");
+    }
+}
+
 static void on_rgb_btn(lv_event_t *e) {
     rgb_preset_t *p = (rgb_preset_t *)lv_event_get_user_data(e);
     if (!p || !p->app) return;
     nexa_ui_app_t *app = p->app;
     device_ctx_t *ctx = (device_ctx_t *)app->screen_ctx;
+    app->led_manual_override = true;
     app->last_rgb_r = p->r;
     app->last_rgb_g = p->g;
     app->last_rgb_b = p->b;
@@ -159,18 +183,28 @@ void nexa_screen_device_build(nexa_ui_app_t *app) {
     lv_obj_set_pos(ld, 2, 0);
 
     lv_obj_t *btn_touch = lv_button_create(diag_card);
-    lv_obj_set_pos(btn_touch, 2, 28);
-    lv_obj_set_size(btn_touch, 156, 44);
+    lv_obj_set_pos(btn_touch, 2, 24);
+    lv_obj_set_size(btn_touch, 84, 38);
     nexa_theme_apply_btn(btn_touch, pal, pal->accent, lv_color_hex(0x0B1220));
     lv_obj_add_event_cb(btn_touch, on_touch_test_btn, LV_EVENT_CLICKED, app);
     lv_obj_t *lt = lv_label_create(btn_touch);
-    lv_label_set_text(lt, "Touch Alignment");
-    lv_obj_set_style_text_font(lt, &lv_font_montserrat_14, 0);
+    lv_label_set_text(lt, "Touch");
+    lv_obj_set_style_text_font(lt, &lv_font_montserrat_12, 0);
     lv_obj_center(lt);
 
+    lv_obj_t *btn_diag = lv_button_create(diag_card);
+    lv_obj_set_pos(btn_diag, 92, 24);
+    lv_obj_set_size(btn_diag, 66, 38);
+    nexa_theme_apply_btn(btn_diag, pal, pal->accent_dim, pal->accent);
+    lv_obj_add_event_cb(btn_diag, on_open_diag_btn, LV_EVENT_CLICKED, app);
+    lv_obj_t *ldi = lv_label_create(btn_diag);
+    lv_label_set_text(ldi, "Diag");
+    lv_obj_set_style_text_font(ldi, &lv_font_montserrat_12, 0);
+    lv_obj_center(ldi);
+
     ctx->lbl_rgb_status = lv_label_create(diag_card);
-    lv_label_set_text(ctx->lbl_rgb_status, "RGB LED (GPIO40)");
-    lv_obj_set_pos(ctx->lbl_rgb_status, 2, 86);
+    lv_label_set_text(ctx->lbl_rgb_status, app->led_manual_override ? "LED: Manual" : "LED: Auto Policy");
+    lv_obj_set_pos(ctx->lbl_rgb_status, 2, 74);
     lv_obj_set_style_text_font(ctx->lbl_rgb_status, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_rgb_status, pal->text_muted, 0);
 
@@ -186,8 +220,8 @@ void nexa_screen_device_build(nexa_ui_app_t *app) {
         int col = i % 2;
         int row = i / 2;
         int x = 2 + col * 80;
-        int y = 110 + row * 46;
-        int w = (i == 4) ? 156 : 76;
+        int y = 98 + row * 46;
+        int w = 76;
 
         lv_obj_t *b = lv_button_create(diag_card);
         lv_obj_set_pos(b, x, y);
@@ -202,6 +236,16 @@ void nexa_screen_device_build(nexa_ui_app_t *app) {
         lv_obj_set_style_text_font(bl, &lv_font_montserrat_12, 0);
         lv_obj_center(bl);
     }
+
+    lv_obj_t *b_auto = lv_button_create(diag_card);
+    lv_obj_set_pos(b_auto, 82, 190);
+    lv_obj_set_size(b_auto, 76, 40);
+    nexa_theme_apply_btn(b_auto, pal, pal->surface_alt, pal->ok);
+    lv_obj_add_event_cb(b_auto, on_rgb_auto_btn, LV_EVENT_CLICKED, app);
+    lv_obj_t *ba_lbl = lv_label_create(b_auto);
+    lv_label_set_text(ba_lbl, "Auto");
+    lv_obj_set_style_text_font(ba_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_center(ba_lbl);
 
     refresh_device(app);
     ctx->timer = lv_timer_create(on_dev_timer, 500, app);

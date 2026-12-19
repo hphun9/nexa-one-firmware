@@ -1,4 +1,17 @@
-# NEXA ONE firmware · ES3C35P
+# NEXA ONE Standard - ES3C35P 0.9.1-view1
+
+1. **Standard:** tap the lock or press BOOT to lock. After the lock transition, tap twice to wake. Use two quick taps, lifting your finger between them (55-440 ms gap, first hold at most 320 ms). A single tap, timer or BOOT cannot unlock. If the touch sensor fails, use hardware reset.
+2. **Radxa USB:** install the matching [display driver](https://github.com/hphun9/nexa-one-radxa/tree/feat/usb-mirror-double-tap). Connect the panel to USB-C 2 HOST on the Zero 3W. Select Radxa USB below Alpha. Tap the frame to return Home. BOOT locks and leaves the session. No HDMI input, external UART, GPS or remote touch control.
+3. **Alpha:** local mode matches three learned patterns, not arbitrary speech. HTTPS audio is opt-in. Prefer temporary configuration: explicit Save writes the key to plaintext NVS. Never publish private dumps.
+
+Standard retains Wi-Fi, Clock, I2C scan, Map, Files, Recorder, Music, Settings and Diag. Older UI modules in source are not launcher features. The native USB link is for trusted hosts only. A connected USB host prevents the idle Light Sleep path. On battery, the external touch IRQ on GPIO47 resumes polling, not the display. The firmware uses explicit **Light Sleep**, not Deep Sleep. No power draw is inferred from display state. Clock/AOD settings still govern whether the clock is shown before darkness.
+
+## Development
+
+Use the ESP-IDF setup and [backup safeguards](docs/backup-and-flash.md). Build the Standard project from `firmware/`. Never overwrite the partition table, NVS or bootloader for an app update. Run host regression with `python3 -B -m unittest discover -s tests`, the C suite and the headless simulator. For the USB wire test use `python3 tests/test_view_wire.py /path/to/nexa-view-driver` with a C compiler, zlib, Pillow and pyserial. The ESP32 uses ROM inflate; the host test uses zlib. Device verification is separate from the simulator.
+
+## Earlier project notes (historical UI and backend)
+
 
 Standalone ESP32-S3 touchscreen firmware, a portable C core and an LVGL simulator. The [Radxa companion](https://github.com/hphun9/nexa-one-radxa) provides the optional Linux backend over USB Serial/JTAG.
 

@@ -29,7 +29,7 @@ typedef struct {
     bool loading;
     bool ready;
     char last_prompt[96];
-    char reply[256];
+    char reply[512];
     char error[64];
 } nexa_voice_state_t;
 

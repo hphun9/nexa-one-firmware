@@ -1,4 +1,5 @@
 #include "es3c35p_board.h"
+#include <stdatomic.h>
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -29,9 +30,9 @@ typedef enum {
 
 typedef struct {
     net_job_type_t type;
-    char a[128];
+    char a[192];
     char b[128];
-    char c[96];
+    char c[160];
     char d[32];
     char e[48];
     uint16_t port;
@@ -194,9 +195,29 @@ static void exec_ha(const net_job_t *j) {
 }
 
 static void exec_voice(const net_job_t *j) {
-    char *body = (char *)calloc(1, 384);
-    char *resp = (char *)calloc(1, 3072);
-    if (!body || !resp) {
+    const char *raw_url = j->a;
+    char model[64] = {0};
+    const char *url = raw_url;
+    const char *sep = strchr(raw_url, '|');
+    if (sep && sep > raw_url && (size_t)(sep - raw_url) < sizeof(model)) {
+        memcpy(model, raw_url, (size_t)(sep - raw_url));
+        model[sep - raw_url] = '\0';
+        url = sep + 1;
+    } else if (strstr(raw_url, "deepseek") != NULL) {
+        snprintf(model, sizeof(model), "deepseek-chat");
+    } else if (strstr(raw_url, "dashscope") != NULL) {
+        snprintf(model, sizeof(model), "qwen-plus");
+    } else if (strstr(raw_url, "openrouter") != NULL) {
+        snprintf(model, sizeof(model), "qwen/qwen-2.5-72b-instruct");
+    } else {
+        snprintf(model, sizeof(model), "gpt-4o-mini");
+    }
+
+    char *esc_prompt = (char *)calloc(1, 360);
+    char *body = (char *)calloc(1, 896);
+    char *resp = (char *)calloc(1, 4096);
+    if (!esc_prompt || !body || !resp) {
+        free(esc_prompt);
         free(body);
         free(resp);
         lock_net();
@@ -205,14 +226,22 @@ static void exec_voice(const net_job_t *j) {
         unlock_net();
         return;
     }
-    snprintf(body, 384,
-             "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"%.180s\"}]}",
-             j->c);
 
-    int code = run_http_req(j->a, HTTP_METHOD_POST, j->b, body, resp, 3072);
-    char reply[256] = {0};
+    (void)nexa_json_escape(j->c, esc_prompt, 360);
+    snprintf(body, 896,
+             "{\"model\":\"%.63s\",\"max_tokens\":220,\"messages\":["
+             "{\"role\":\"system\",\"content\":\"You are NEXA ONE concise handheld assistant. "
+             "Answer briefly in user language (plain ASCII or simple text). "
+             "If user asks to open map or navigate to a Vietnam place, append [[MAP:PlaceName]]. "
+             "If user asks to open GPS/Diag/WiFi/BT/Weather/Clock/Files/Settings, append [[APP:Name]]. "
+             "If user asks for a focus timer, append [[TIMER:25]].\"},"
+             "{\"role\":\"user\",\"content\":\"%.350s\"}]}",
+             model, esc_prompt);
+
+    int code = run_http_req(url, HTTP_METHOD_POST, j->b, body, resp, 4096);
+    char reply[512] = {0};
     bool got = (code >= 200 && code < 300) &&
-               (nexa_json_find_string(resp, "content", reply, sizeof(reply)) ||
+               (nexa_json_find_string_ml(resp, "content", reply, sizeof(reply)) ||
                 nexa_json_find_string(resp, "reply", reply, sizeof(reply)) ||
                 nexa_json_find_string(resp, "text", reply, sizeof(reply)));
 
@@ -228,6 +257,7 @@ static void exec_voice(const net_job_t *j) {
                  code > 0 ? "AI HTTP %d" : "AI request failed", code);
     }
     unlock_net();
+    free(esc_prompt);
     free(body);
     free(resp);
 }
@@ -276,11 +306,22 @@ static void exec_port(const net_job_t *j) {
     unlock_net();
 }
 
+/* A dequeue must never appear idle between removal and dispatch. The
+ * single consumer publishes busy while its item is still visible. */
+static atomic_bool s_quiet = true;
+bool es3c35p_net_quiet(void) {
+    return (!s_job_q || !uxQueueMessagesWaiting(s_job_q)) && atomic_load(&s_quiet) && !s_mqtt_client;
+}
+
 static void net_worker_task(void *arg) {
     (void)arg;
     net_job_t job;
     for (;;) {
-        if (xQueueReceive(s_job_q, &job, portMAX_DELAY) == pdTRUE) {
+        bool idle = true;
+        atomic_store(&s_quiet, idle);
+        if (xQueuePeek(s_job_q, &job, portMAX_DELAY) == pdTRUE) {
+            atomic_store(&s_quiet, false);
+            if (xQueueReceive(s_job_q, &job, 0) != pdTRUE) continue;
             switch (job.type) {
                 case NET_JOB_WEATHER: exec_weather(&job); break;
                 case NET_JOB_HA:      exec_ha(&job); break;
@@ -401,9 +442,9 @@ nexa_err_t es3c35p_net_voice_query(const char *url, const char *api_key, const c
     unlock_net();
 
     net_job_t j = { .type = NET_JOB_VOICE };
-    snprintf(j.a, sizeof(j.a), "%.127s", url);
+    snprintf(j.a, sizeof(j.a), "%.191s", url);
     snprintf(j.b, sizeof(j.b), "%.127s", api_key ? api_key : "");
-    snprintf(j.c, sizeof(j.c), "%.95s", prompt ? prompt : "");
+    snprintf(j.c, sizeof(j.c), "%.159s", prompt ? prompt : "");
     return enqueue_job(&j);
 }
 

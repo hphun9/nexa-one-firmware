@@ -124,3 +124,7 @@ esp_err_t es3c35p_touch_init(i2c_master_bus_handle_t bus, lv_display_t *disp,
 
     return s_touch_ok ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
+
+bool es3c35p_touch_is_available(void) {
+    return s_touch_ok;
+}

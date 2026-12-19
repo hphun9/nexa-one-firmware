@@ -1,3 +1,4 @@
+#include "nexa/ai_actions.h"
 #include "nexa/app_types.h"
 #include "nexa/calc_engine.h"
 #include "nexa/clock_alarm.h"
@@ -5,8 +6,12 @@
 #include "nexa/file_browser.h"
 #include "nexa/focus_timer.h"
 #include "nexa/games_engine.h"
+#include "nexa/gps_nmea.h"
 #include "nexa/hal.h"
 #include "nexa/iot_rules.h"
+#include "nexa/osm_tiles.h"
+#include "nexa/power_mgr.h"
+#include "nexa/power_mgr.h"
 #include "nexa/recorder_ctrl.h"
 #include "nexa/radxa_proto.h"
 #include "nexa/settings_store.h"
@@ -1029,8 +1034,373 @@ static void test_vietnam_map(void) {
     puts("[PASS] test_vietnam_map");
 }
 
+static void test_power_mgr_and_led_policy(void) {
+    assert(nexa_lipo_mv_to_pct(3200) == 0);
+    assert(nexa_lipo_mv_to_pct(3780) == 50);
+    assert(nexa_lipo_mv_to_pct(4200) == 100);
+
+    nexa_power_status_t st = { .vbat_mv = 4180, .usb_connected = true };
+    nexa_power_eval(&st);
+    assert(st.vbat_valid && st.battery_full && !st.low_battery);
+    assert(!st.charging_hw_available);
+    uint8_t r = 0, g = 0, b = 0;
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_GREEN_BAT_FULL);
+    assert(r == 0 && g > 0 && b == 0);
+
+    /* Data link active (not full battery) -> Blue */
+    st.vbat_mv = 3850;
+    st.usb_data_active = true;
+    nexa_power_eval(&st);
+    assert(!st.battery_full);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_BLUE_DATA_LINK);
+    assert(r == 0 && g == 0 && b > 0);
+
+    /* USB debug/power connected without full battery or data link -> Red */
+    st.usb_data_active = false;
+    st.usb_connected = true;
+    nexa_power_eval(&st);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_RED_USB_POWER);
+    assert(r > 0 && g == 0 && b == 0);
+
+    /* Battery-only normal -> Off; low battery -> Red */
+    st.usb_connected = false;
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_OFF);
+    st.vbat_mv = 3420;
+    nexa_power_eval(&st);
+    assert(st.low_battery);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_RED_LOW_BAT_WARN);
+    assert(r > 0 && g == 0 && b == 0);
+    puts("[PASS] test_power_mgr_and_led_policy");
+}
+
+static void test_gps_nmea_parser(void) {
+    nexa_gps_status_t gps;
+    nexa_gps_init(&gps, 38400U);
+    gps.uart_open = true;
+    assert(!gps.connected && !gps.has_fix);
+
+    /* Compute valid checksum for GGA no-fix sentence */
+    const char *no_fix = "$GNGGA,051200.00,,,,,0,03,99.99,,M,,M,,*";
+    uint8_t csum = 0;
+    for (const char *p = no_fix + 1; *p != '*'; p++) csum ^= (uint8_t)(*p);
+    char frame1[128];
+    snprintf(frame1, sizeof(frame1), "%s%02X\r\n", no_fix, (unsigned)csum);
+    nexa_gps_feed_bytes(&gps, (const uint8_t *)frame1, strlen(frame1), 1000ULL);
+    assert(gps.connected);
+    assert(!gps.has_fix);
+    assert(gps.satellites == 3);
+
+    /* Valid GGA fix sentence (Ho Chi Minh ~10.8231N, 106.6297E) */
+    const char *fix_body = "$GNGGA,051230.00,1049.3860,N,10637.7820,E,1,08,1.05,12.4,M,0.0,M,,*";
+    csum = 0;
+    for (const char *p = fix_body + 1; *p != '*'; p++) csum ^= (uint8_t)(*p);
+    char frame2[128];
+    snprintf(frame2, sizeof(frame2), "%s%02X\r\n", fix_body, (unsigned)csum);
+    nexa_gps_feed_bytes(&gps, (const uint8_t *)frame2, strlen(frame2), 2000ULL);
+    assert(gps.connected && gps.has_fix && gps.satellites == 8);
+    assert(gps.latitude > 10.82 && gps.latitude < 10.83);
+    assert(gps.longitude > 106.62 && gps.longitude < 106.64);
+
+    /* Bad checksum rejected */
+    const char *bad_frame = "$GNGGA,051231.00,0000.0000,N,00000.0000,E,0,00,0.0,0.0,M,0.0,M,,*FF\r\n";
+    uint32_t prev_err = gps.checksum_err;
+    nexa_gps_feed_bytes(&gps, (const uint8_t *)bad_frame, strlen(bad_frame), 2500ULL);
+    assert(gps.checksum_err == prev_err + 1U);
+
+    /* Timeout marks disconnected */
+    nexa_gps_update_timeout(&gps, 6000ULL);
+    assert(!gps.connected && !gps.has_fix);
+    puts("[PASS] test_gps_nmea_parser");
+}
+
+static void test_power_filter_stability(void) {
+    nexa_power_filter_t f = {0};
+    nexa_power_status_t st = { .vbat_mv = 3878, .adc_calibrated = true, .usb_connected = true };
+    nexa_power_filter_apply(&f, &st);
+    uint8_t initial_pct = st.est_pct;
+    assert(initial_pct >= 66 && initial_pct <= 68);
+
+    /* Simulate +/-6mV jitter across readings; est_pct must remain rock-steady */
+    for (int i = 0; i < 20; i++) {
+        st.vbat_mv = (i % 2 == 0) ? 3884 : 3872;
+        nexa_power_filter_apply(&f, &st);
+        assert(st.est_pct == initial_pct);
+    }
+
+    /* Real drop of 100mV converges smoothly and updates percentage */
+    for (int i = 0; i < 24; i++) {
+        st.vbat_mv = 3760;
+        nexa_power_filter_apply(&f, &st);
+    }
+    assert(st.est_pct < initial_pct && st.est_pct >= 40 && st.est_pct <= 52);
+    puts("[PASS] test_power_filter_stability");
+}
+
+static void test_osm_tiles_and_poi(void) {
+    int32_t wx = 0, wy = 0;
+    nexa_osm_latlon_to_world_px(10.7725, 106.6980, 14, &wx, &wy);
+    assert((wx >> 8) == 13047);
+    assert((wy >> 8) >= 7690 && (wy >> 8) <= 7710);
+
+    double lat = 0.0, lon = 0.0;
+    nexa_osm_world_px_to_latlon(wx, wy, 14, &lat, &lon);
+    assert(lat > 10.77 && lat < 10.78);
+    assert(lon > 106.69 && lon < 106.71);
+
+    float d_hcm_cangio = nexa_geo_distance_km(10.7725, 106.6980, 10.4114, 106.9547);
+    assert(d_hcm_cangio > 40.0f && d_hcm_cangio < 60.0f);
+    const char *dir = nexa_geo_compass(nexa_geo_bearing_deg(10.7725, 106.6980, 10.4114, 106.9547));
+    assert(strcmp(dir, "SE") == 0);
+
+    nexa_poi_t poi = {0};
+    assert(nexa_osm_find_poi("Cần Giờ", &poi) && poi.lat > 10.3 && poi.lat < 10.5);
+    assert(nexa_osm_find_poi("Khánh Hòa", &poi) && poi.lat > 12.1 && poi.lat < 12.4);
+    assert(nexa_osm_find_poi("long an", &poi) && poi.lat > 10.4 && poi.lat < 10.7);
+    assert(nexa_osm_find_poi("bien hoa dong nai", &poi) && poi.lat > 10.8 && poi.lat < 11.1);
+    puts("[PASS] test_osm_tiles_and_poi");
+}
+
+static void test_ai_actions_and_providers(void) {
+    assert(strcmp(nexa_ai_provider_name(NEXA_AI_DEEPSEEK), "DeepSeek") == 0);
+    assert(strstr(nexa_ai_provider_default_url(NEXA_AI_QWEN_DASHSCOPE), "dashscope") != NULL);
+
+    nexa_ai_action_t act = {0};
+    char clean[256];
+    assert(nexa_ai_extract_action(
+        "Can Gio is ~50km SE of HCM City. [[MAP:Can Gio]]",
+        clean, sizeof(clean), &act));
+    assert(act.type == NEXA_ACT_OPEN_MAP_POI);
+    assert(strcmp(act.arg, "Can Gio") == 0);
+    assert(strstr(clean, "[[MAP") == NULL);
+
+    char msg[128];
+    assert(nexa_ai_parse_local_intent("chi duong nha trang", &act, msg, sizeof(msg)));
+    assert(act.type == NEXA_ACT_OPEN_MAP_POI);
+    assert(act.lat > 12.0);
+    assert(nexa_ai_parse_local_intent("mo gps", &act, msg, sizeof(msg)));
+    assert(act.type == NEXA_ACT_OPEN_SCREEN && act.screen == NEXA_SCREEN_GPS);
+    assert(nexa_ai_parse_local_intent("timer 15", &act, msg, sizeof(msg)));
+    assert(act.type == NEXA_ACT_START_FOCUS_MIN && act.minutes == 15);
+    puts("[PASS] test_ai_actions_and_providers");
+}
+
+static void test_ext_power_and_lock_debounce(void) {
+    uint8_t r = 0, g = 0, b = 0;
+
+    /* 1. LiPo voltage rebound on battery (+40mV / +30mV when usb_connected=false) must NOT latch false Red LED */
+    nexa_power_filter_t f = {0};
+    nexa_power_status_t st = { .vbat_mv = 3800, .usb_connected = false };
+    nexa_power_filter_apply(&f, &st);
+    assert(!st.ext_power_inferred);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_OFF);
+
+    st.vbat_mv = 3840;
+    nexa_power_filter_apply(&f, &st);
+    assert(!st.ext_power_inferred);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_OFF);
+
+    for (int i = 0; i < 20; i++) {
+        st.vbat_mv = 3870;
+        nexa_power_filter_apply(&f, &st);
+        assert(!st.ext_power_inferred);
+        assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_OFF);
+    }
+
+    /* Hardware USB SOF connected -> Red LED */
+    st.usb_connected = true;
+    nexa_power_filter_apply(&f, &st);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_RED_USB_POWER);
+
+    /* Unplugging USB -> LED immediately OFF */
+    st.usb_connected = false;
+    nexa_power_filter_apply(&f, &st);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_OFF);
+
+    /* Full battery >= 4150mV overrides Red with Green */
+    for (int i = 0; i < 40; i++) {
+        st.vbat_mv = 4190;
+        nexa_power_filter_apply(&f, &st);
+    }
+    assert(st.battery_full);
+    assert(nexa_power_compute_led(&st, &r, &g, &b) == NEXA_LED_POLICY_GREEN_BAT_FULL);
+
+    /* 2. bat_cal_mv NVS round-trip + clamping */
+    fake_hal_ctx_t fctx;
+    nexa_hal_t hal;
+    init_fake_hal(&fctx, &hal);
+    nexa_settings_t s;
+    nexa_settings_load(&hal, &s);
+    assert(s.bat_cal_mv == 0);
+    s.bat_cal_mv = -40;
+    assert(nexa_settings_save(&hal, &s) == NEXA_OK);
+    nexa_settings_load(&hal, &s);
+    assert(s.bat_cal_mv == -40);
+    s.bat_cal_mv = 999;
+    nexa_settings_sanitize(&s);
+    assert(s.bat_cal_mv == 300);
+    s.bat_cal_mv = -999;
+    nexa_settings_sanitize(&s);
+    assert(s.bat_cal_mv == -300);
+
+    /* 3. Lock screen 350ms bounce guard */
+    nexa_wake_guard_t guard;
+    nexa_wake_guard_init(&guard, 500);
+    nexa_wake_guard_force_sleep_at(&guard, 1000);
+    bool changed = false, pass = false;
+    nexa_wake_guard_process(&guard, 1200, 60, true, &changed, &pass);
+    assert(!changed && guard.asleep && !pass);
+    nexa_wake_guard_process(&guard, 1400, 60, true, &changed, &pass);
+    assert(changed && !guard.asleep && !pass);
+    puts("[PASS] test_ext_power_and_lock_debounce");
+}
+
+static void test_standby_and_voltage(void) {
+    nexa_power_filter_t f = {0};
+    nexa_power_status_t p = {.vbat_mv = 3970, .adc_calibrated = true};
+    nexa_power_filter_apply(&f, &p);
+    p.vbat_mv = 3940;
+    nexa_power_filter_apply(&f, &p);
+    assert(p.vbat_mv == 3940); /* don't hide current voltage behind EMA */
+    p.vbat_mv = 3350;
+    nexa_power_filter_apply(&f, &p);
+    assert(p.critical_battery && p.low_battery && p.est_pct == nexa_lipo_mv_to_pct(3350));
+    int codes[16] = {1,2,4094,4093};
+    for(int i=4;i<16;i++) codes[i]=2300;
+    assert(nexa_adc_trimmed(codes)==2300);
+    codes[5]=4095;
+    assert(nexa_adc_trimmed(codes)==-1);
+    codes[5]=0;
+    assert(nexa_adc_trimmed(codes)==-1);
+    assert(nexa_aod_mode(NEXA_AOD_ALWAYS, true) == NEXA_AOD_ALWAYS);
+    assert(nexa_aod_mode(NEXA_AOD_SMART, true) == NEXA_AOD_ECO);
+    assert(nexa_aod_mode(NEXA_AOD_SMART, false) == NEXA_AOD_ECO);
+    assert(nexa_aod_mode(99, true) == NEXA_AOD_OFF);
+    assert(nexa_aod_allowed(NEXA_AOD_ECO, 14999, 3800, 3800));
+    assert(!nexa_aod_allowed(NEXA_AOD_ECO, 15000, 4100, 4100));
+    assert(nexa_aod_allowed(NEXA_AOD_ALWAYS, 86400000ULL, 3960, 3900));
+    assert(!nexa_aod_allowed(NEXA_AOD_OFF, 0, 4100, 4100));
+    assert(!nexa_aod_allowed(NEXA_AOD_ALWAYS, 0, 3650, 3750));
+    assert(!nexa_aod_allowed(NEXA_AOD_ALWAYS, 0, 3750, 3650));
+    assert(!nexa_aod_allowed(NEXA_AOD_ALWAYS, 0, 4301, 4201));
+    assert(!nexa_aod_allowed(NEXA_AOD_ALWAYS, 0, 4020, -1));
+    nexa_standby_key_t key = {0};
+    assert(!nexa_standby_press(&key, true, 20));  /* held across start */
+    assert(!nexa_standby_press(&key, false, 30));
+    assert(!nexa_standby_press(&key, false, 100));
+    assert(!nexa_standby_press(&key, true, 250));
+    assert(!nexa_standby_press(&key, false, 260)); /* bounce */
+    assert(!nexa_standby_press(&key, true, 290));
+    assert(!nexa_standby_press(&key, true, 380));
+    assert(!nexa_standby_press(&key, false, 390));
+    assert(nexa_standby_press(&key, false, 430));
+    assert(!nexa_standby_press(&key, false, 470));
+    assert(!nexa_standby_press(&key, true, 510));
+    assert(!nexa_standby_press(&key, true, 545));
+    assert(!nexa_standby_press(&key, false, 2010));
+    assert(!nexa_standby_press(&key, false, 2070)); /* hold ignored */
+    nexa_settings_t saved;
+    nexa_settings_defaults(&saved);
+    assert(saved.aod_mode == NEXA_AOD_SMART);
+    saved.aod_mode = 246;
+    nexa_settings_sanitize(&saved);
+    assert(saved.aod_mode == NEXA_AOD_OFF);
+    assert(nexa_meter_offset(4120, 4130) == 10);
+    assert(nexa_meter_offset(3800, 3921) == NEXA_BAD_OFFSET);
+    assert(nexa_meter_offset(-1, 3800) == NEXA_BAD_OFFSET);
+    puts("[PASS] test_standby_and_voltage");
+}
+
+static void test_wall_voltage_led(void) {
+    /* Near-flat first 90 s cannot prove a charge. A longer, distributed rise can be shown. */
+    for (unsigned step = 1000; step <= 15100; step += 14100) {
+        nexa_power_filter_t slow = {0};
+        nexa_power_status_t st = {.adc_calibrated = true};
+        for (unsigned ms = 0; ms <= 255000; ms += step) {
+            st.sample_ms = ms;
+            st.vbat_mv = st.before_trim_mv = 4090 + (int)(ms / 45000) * 2;
+            nexa_power_filter_apply(&slow, &st);
+            if (ms < 195000) assert(!st.voltage_rising);
+        }
+        assert(st.voltage_rising && !st.ext_power_inferred && !st.charging_hw_available);
+        for (unsigned i = 0; i < 16; ++i) {
+            st.sample_ms += 15100;
+            nexa_power_filter_apply(&slow, &st);
+        }
+        assert(!st.voltage_rising);
+    }
+    const unsigned cadence[] = {1000, 15100};
+    for (unsigned j = 0; j < 2; ++j) {
+        nexa_power_filter_t f = {0};
+        nexa_power_status_t p = {.adc_calibrated = true};
+        uint8_t r, g, b;
+        unsigned t;
+        for (t = 0; t <= 180000; t += cadence[j]) {
+            p.sample_ms = t;
+            p.vbat_mv = p.before_trim_mv = 3850 + (int)(t / 3000);
+            nexa_power_filter_apply(&f, &p);
+            assert(!p.usb_connected && !p.charging_hw_available && !p.ext_power_inferred);
+            if (t < 75000) assert(nexa_power_compute_led(&p, 0, 0, 0) == NEXA_LED_POLICY_OFF);
+        }
+        assert(nexa_power_compute_led(&p, &r, &g, &b) == NEXA_LED_POLICY_RED_RISE);
+        assert(r > 0 && g == 0 && b == 0);
+        assert(strstr(nexa_led_policy_label(NEXA_LED_POLICY_RED_RISE), "rising"));
+        nexa_power_filter_t active = f;
+        nexa_power_status_t rising = p;
+        for (unsigned k = 0; k < 8; ++k) {
+            p = rising; f = active; p.sample_ms = t;
+            if (k == 0) p.usb_connected = true;
+            if (k == 1) p.vbat_mv = p.before_trim_mv = 3830;
+            if (k == 2) p.vbat_mv = -1;
+            if (k == 3) p.adc_calibrated = false;
+            if (k == 4) p.sample_ms += 90000;
+            if (k == 5) p.sample_ms = 1;
+            if (k == 6) p.vbat_mv = p.before_trim_mv = 3490;
+            if (k == 7) p.vbat_mv = p.before_trim_mv = 4180;
+            nexa_power_filter_apply(&f, &p);
+            const nexa_led_policy_state_t expected[] = {
+                NEXA_LED_POLICY_RED_USB_POWER, NEXA_LED_POLICY_OFF, NEXA_LED_POLICY_OFF,
+                NEXA_LED_POLICY_OFF, NEXA_LED_POLICY_OFF, NEXA_LED_POLICY_OFF,
+                NEXA_LED_POLICY_RED_LOW_BAT_WARN, NEXA_LED_POLICY_GREEN_BAT_FULL};
+            assert(nexa_power_compute_led(&p, 0, 0, 0) == expected[k]);
+        }
+        f = active; p = rising;
+        for (; t <= 320000; t += cadence[j]) {
+            p.sample_ms = t;
+            nexa_power_filter_apply(&f, &p);
+        }
+        assert(nexa_power_compute_led(&p, 0, 0, 0) == NEXA_LED_POLICY_OFF);
+        f = (nexa_power_filter_t){0};
+        for (t = 0; t < 300000; t += cadence[j]) {
+            p.sample_ms = t;
+            /* Two-step load rebound then a flat battery, with small noise. */
+            p.vbat_mv = p.before_trim_mv = (t < 30000 ? 3800 : t < 60000 ? 3840 : 3870)
+                                          + ((t / cadence[j]) % 2 ? 1 : -1);
+            nexa_power_filter_apply(&f, &p);
+            assert(nexa_power_compute_led(&p, 0, 0, 0) == NEXA_LED_POLICY_OFF);
+        }
+    }
+    /* Two 5 mV steps straddling window boundaries are not a steady rise. */
+    nexa_power_filter_t steps = {0};
+    nexa_power_status_t q = {.adc_calibrated = true};
+    for (int sec = 0; sec < 180; ++sec) {
+        q.vbat_mv = q.before_trim_mv = 3800 + (sec >= 17 ? 5 : 0) + (sec >= 42 ? 5 : 0);
+        q.sample_ms = sec * 1000ULL;
+        nexa_power_filter_apply(&steps, &q);
+        assert(nexa_power_compute_led(&q, 0, 0, 0) == NEXA_LED_POLICY_OFF);
+    }
+    puts("[PASS] test_wall_voltage_led");
+}
+
 int main(void) {
+    test_wall_voltage_led();
+    test_standby_and_voltage();
     test_vietnam_map();
+    test_power_mgr_and_led_policy();
+    test_power_filter_stability();
+    test_ext_power_and_lock_debounce();
+    test_gps_nmea_parser();
+    test_osm_tiles_and_poi();
+    test_ai_actions_and_providers();
     test_calculator();
     test_focus_timer_and_nav_persistence();
     test_settings_and_wake_guard();
@@ -1042,6 +1412,6 @@ int main(void) {
     test_games_snake_and_2048();
     test_iot_rules_and_json_parser();
     test_ble_ctrl_and_radxa_net();
-    printf("ALL 12 TEST SUITES PASSED\n");
+    printf("ALL 20 TEST SUITES PASSED\n");
     return 0;
 }

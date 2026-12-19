@@ -20,6 +20,7 @@ typedef enum {
 
 static SemaphoreHandle_t s_mux = NULL;
 static bool s_inited = false;
+bool es3c35p_ble_quiet(void) { return !s_inited; }
 static bool s_synced = false;
 static uint8_t s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static ble_pending_op_t s_pending_op = BLE_PENDING_NONE;
@@ -368,9 +369,7 @@ nexa_err_t es3c35p_ble_set_off(void) {
         (void)ble_gap_disc_cancel();
         (void)ble_gap_adv_stop();
         int rc = nimble_port_stop();
-        if (rc == 0) {
-            (void)nimble_port_deinit();
-        }
+        if (rc != 0 || nimble_port_deinit() != ESP_OK) return NEXA_ERR_IO;
         s_inited = false;
         s_synced = false;
     }

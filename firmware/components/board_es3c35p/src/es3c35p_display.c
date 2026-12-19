@@ -184,7 +184,26 @@ static void init_backlight_pwm(void) {
     ledc_channel_config(&ccfg);
 }
 
+static esp_lcd_panel_io_handle_t s_lcd_io;
+static bool s_parked;
+
+bool es3c35p_display_park(void) {
+    /* Synchronous no-command transaction drains any outstanding QSPI DMA. */
+    if (!s_lcd_io || esp_lcd_panel_io_tx_param(s_lcd_io, -1, NULL, 0) != ESP_OK) return false;
+    if (s_parked) return true;
+    if (ledc_get_duty(BL_LEDC_MODE, BL_LEDC_CH) != 0 ||
+        ledc_stop(BL_LEDC_MODE, BL_LEDC_CH, 0) != ESP_OK ||
+        ledc_timer_pause(BL_LEDC_MODE, BL_LEDC_TIMER) != ESP_OK) return false;
+    s_parked = true;
+    return true;
+}
+
 void es3c35p_display_set_backlight(uint8_t pct) {
+    if (s_parked) {
+        if (!pct) return;
+        if (ledc_timer_resume(BL_LEDC_MODE, BL_LEDC_TIMER) != ESP_OK) init_backlight_pwm();
+        s_parked = false;
+    }
     if (pct > 100) pct = 100;
     uint32_t duty = (pct == 0) ? 0U : ((uint32_t)pct * BL_MAX_DUTY) / 100U;
     ledc_set_duty(BL_LEDC_MODE, BL_LEDC_CH, duty);
@@ -220,6 +239,7 @@ esp_err_t es3c35p_display_init(lv_display_t **out_disp) {
         return err;
     }
 
+    s_lcd_io = io_handle;
     st77922_vendor_config_t vendor_cfg = {
         .init_cmds = s_es3c35p_init_cmds,
         .init_cmds_size = sizeof(s_es3c35p_init_cmds) / sizeof(s_es3c35p_init_cmds[0]),

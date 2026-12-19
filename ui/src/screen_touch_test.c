@@ -31,7 +31,7 @@ static void on_pad_event(lv_event_t *e) {
 
 static void on_done(lv_event_t *e) {
     nexa_ui_app_t *app = (nexa_ui_app_t *)lv_event_get_user_data(e);
-    if (app) nexa_ui_navigate(app, NEXA_SCREEN_DEVICE);
+    if (app) nexa_ui_navigate(app, NEXA_SCREEN_DIAG);
 }
 
 static void add_corner_target(lv_obj_t *parent, int x, int y, const char *txt, const nexa_palette_t *pal) {

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define NEXA_FW_VERSION "0.7.0"
+#define NEXA_FW_VERSION "0.9.1-view1"
 #define NEXA_PRODUCT_NAME "NEXA ONE"
 #define NEXA_EDITION_NAME "Standard"
 
@@ -39,6 +39,10 @@ typedef enum {
     NEXA_SCREEN_GAMES,
     NEXA_SCREEN_BT,
     NEXA_SCREEN_MAP,
+    NEXA_SCREEN_GPS,
+    NEXA_SCREEN_DIAG,
+    NEXA_SCREEN_I2C,
+    NEXA_SCREEN_MIRROR,
     NEXA_SCREEN_COUNT
 } nexa_screen_id_t;
 
@@ -90,14 +94,19 @@ typedef struct {
     uint64_t uptime_ms;
     const char *fw_version;
     const char *board_name;
+    uint32_t cpu_freq_mhz;
     uint32_t heap_free_bytes;
     uint32_t heap_total_bytes;
+    uint32_t heap_largest_dma_bytes;
     uint32_t psram_free_bytes;
     uint32_t psram_total_bytes;
     uint32_t flash_size_bytes;
     bool sd_mounted;
     uint32_t sd_total_mb;
     uint32_t sd_free_mb;
+    bool touch_available;
+    bool usb_connected;
+    const char *reset_reason;
     bool audio_available;
     bool rgb_available;
     bool is_simulator;

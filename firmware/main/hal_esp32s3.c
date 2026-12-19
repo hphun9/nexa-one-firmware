@@ -1,7 +1,10 @@
 #include "es3c35p_board.h"
 #include "es3c35p_pins.h"
 #include "esp_flash.h"
+#include "esp_pm.h"
 #include "esp_heap_caps.h"
+#include "esp_private/esp_clk.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -9,6 +12,7 @@
 #include "freertos/task.h"
 #include "nexa/companion.h"
 #include "nexa/hal.h"
+#include "nexa/power_mgr.h"
 #include "nexa/radxa_proto.h"
 #include "nvs.h"
 #include <dirent.h>
@@ -58,6 +62,12 @@ static QueueHandle_t s_sd_queue = NULL;
 static SemaphoreHandle_t s_sd_call_mux = NULL;
 static SemaphoreHandle_t s_sd_done_sem = NULL;
 static sd_req_t s_sd_req = {0};
+
+/* All SD worker requests retain this mutex through the completion signal. */
+bool nexa_esp_sd_try_idle(void) {
+    return s_sd_call_mux && xSemaphoreTake(s_sd_call_mux, 0) == pdTRUE;
+}
+void nexa_esp_sd_end_idle(void) { xSemaphoreGive(s_sd_call_mux); }
 
 static void build_sd_path(const char *rel, char *out, size_t len) {
     if (!rel || strcmp(rel, "/") == 0) {
@@ -358,7 +368,8 @@ static nexa_err_t esp_nvs_get(void *ctx, const char *key, int32_t *out_val) {
     esp_hal_ctx_t *h = (esp_hal_ctx_t *)ctx;
     if (!h || !h->nvs_open_ok) return NEXA_ERR_UNAVAILABLE;
     esp_err_t err = nvs_get_i32(h->nvs, key, out_val);
-    return (err == ESP_OK) ? NEXA_OK : NEXA_ERR_NOT_FOUND;
+    if (err == ESP_ERR_NVS_NOT_FOUND) return NEXA_ERR_NOT_FOUND;
+    return err == ESP_OK ? NEXA_OK : NEXA_ERR_IO;
 }
 
 static nexa_err_t esp_nvs_set(void *ctx, const char *key, int32_t val) {
@@ -387,8 +398,11 @@ static nexa_err_t esp_nvs_commit_fn(void *ctx) {
     return (nvs_commit(h->nvs) == ESP_OK) ? NEXA_OK : NEXA_ERR_IO;
 }
 
+static nexa_power_filter_t s_bat_filter;
 static void esp_set_backlight(void *ctx, uint8_t pct) {
     (void)ctx;
+    /* A load change can mimic a rising battery voltage. */
+    s_bat_filter.trend = (nexa_voltage_trend_t){0};
     es3c35p_display_set_backlight(pct);
 }
 
@@ -512,6 +526,11 @@ static void esp_audio_set_vol_fn(void *ctx, uint8_t vol, bool muted) {
     es3c35p_audio_set_volume(vol, muted);
 }
 
+static bool esp_audio_preview_fn(void *ctx) {
+    (void)ctx;
+    return es3c35p_audio_preview();
+}
+
 static void esp_audio_beep_fn(void *ctx, uint16_t freq_hz, uint16_t duration_ms) {
     (void)ctx;
     es3c35p_audio_play_beep(freq_hz, duration_ms);
@@ -524,14 +543,41 @@ static void esp_audio_voice_status_fn(void *ctx, bool *out_active, uint32_t *out
     es3c35p_audio_voice_status(out_active, out_elapsed_ms, out_level_pct, out_bytes);
 }
 
+extern void nexa_esp_power_get_usb_activity(bool *out_usb_conn, bool *out_data_active);
+
+static bool s_power_saving_enabled = false;
+
+static int16_t s_bat_cal_mv = 0;
+
+static const char *esp_reset_reason_str(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON:  return "Power-On";
+        case ESP_RST_EXT:      return "External Pin";
+        case ESP_RST_SW:       return "Software";
+        case ESP_RST_PANIC:    return "Panic/Crash";
+        case ESP_RST_INT_WDT:  return "Interrupt WDT";
+        case ESP_RST_TASK_WDT: return "Task WDT";
+        case ESP_RST_WDT:      return "Other WDT";
+        case ESP_RST_DEEPSLEEP:return "Deep Sleep";
+        case ESP_RST_BROWNOUT: return "Brownout";
+        case ESP_RST_SDIO:     return "SDIO Reset";
+        case ESP_RST_USB:      return "USB Reset";
+        case ESP_RST_JTAG:     return "JTAG Reset";
+        default:               return "Unknown";
+    }
+}
+
 static void esp_get_device_info_fn(void *ctx, nexa_device_info_t *out) {
     (void)ctx;
     memset(out, 0, sizeof(*out));
     out->uptime_ms = esp_monotonic_ms(NULL);
     out->fw_version = NEXA_FW_VERSION;
     out->board_name = "LCDWiki ES3C35P (ESP32-S3R8)";
+    out->cpu_freq_mhz = (uint32_t)(esp_clk_cpu_freq() / 1000000);
     out->heap_free_bytes = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     out->heap_total_bytes = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+    out->heap_largest_dma_bytes = (uint32_t)heap_caps_get_largest_free_block(
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     out->psram_free_bytes = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     out->psram_total_bytes = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
 
@@ -546,6 +592,13 @@ static void esp_get_device_info_fn(void *ctx, nexa_device_info_t *out) {
         out->sd_total_mb = sdi.total_mb;
         out->sd_free_mb = sdi.free_mb;
     }
+    out->touch_available = es3c35p_touch_is_available();
+    bool usb_conn = false;
+    bool usb_data = false;
+    nexa_esp_power_get_usb_activity(&usb_conn, &usb_data);
+    (void)usb_data;
+    out->usb_connected = usb_conn;
+    out->reset_reason = esp_reset_reason_str(esp_reset_reason());
     out->audio_available = es3c35p_audio_is_available(NULL, 0);
     out->rgb_available = es3c35p_led_is_available();
     out->is_simulator = false;
@@ -720,17 +773,77 @@ static nexa_err_t esp_mqtt_disc_fn(void *ctx) { (void)ctx; return es3c35p_mqtt_d
 static nexa_err_t esp_mqtt_sub_fn(void *ctx, const char *t) { (void)ctx; return es3c35p_mqtt_subscribe(t); }
 static nexa_err_t esp_mqtt_pub_fn(void *ctx, const char *t, const char *p) { (void)ctx; return es3c35p_mqtt_publish(t, p); }
 static void esp_mqtt_get_fn(void *ctx, nexa_mqtt_state_t *o) { (void)ctx; es3c35p_mqtt_get_status(o); }
-static nexa_err_t esp_uart_open_fn(void *ctx, uint32_t b) { (void)ctx; return es3c35p_uart_open(b); }
-static void esp_uart_close_fn(void *ctx) { (void)ctx; es3c35p_uart_close(); }
-static bool esp_uart_is_open_fn(void *ctx) { (void)ctx; return es3c35p_uart_is_open(); }
-static nexa_err_t esp_uart_send_fn(void *ctx, const uint8_t *d, size_t l) { (void)ctx; return es3c35p_uart_send(d, l); }
-static size_t esp_uart_get_log_fn(void *ctx, char *o, size_t m) { (void)ctx; return es3c35p_uart_get_log(o, m); }
-static void esp_uart_clear_fn(void *ctx) { (void)ctx; es3c35p_uart_clear_log(); }
-static nexa_err_t esp_gpio_dir_fn(void *ctx, int p, bool o) { (void)ctx; return es3c35p_gpio_set_dir(p, o); }
-static nexa_err_t esp_gpio_wr_fn(void *ctx, int p, bool h) { (void)ctx; return es3c35p_gpio_write(p, h); }
-static int esp_gpio_rd_fn(void *ctx, int p) { (void)ctx; return es3c35p_gpio_read(p); }
+static int probe_external(void *ctx, uint8_t addr) {
+    (void)ctx;
+    i2c_master_bus_handle_t bus = es3c35p_board_get_i2c_bus();
+    if (!bus || addr < 8 || addr > 0x77 || addr == ES3C35P_TOUCH_I2C_ADDR ||
+        addr == ES3C35P_AUDIO_I2C_ADDR || !es3c35p_audio_quiet()) return -1;
+    esp_err_t result = i2c_master_probe(bus, addr, 12);
+    return result == ESP_OK ? 1 : result == ESP_ERR_NOT_FOUND ? 0 : -1;
+}
 static int esp_adc_bat_fn(void *ctx) { (void)ctx; return es3c35p_adc_read_bat_mv(); }
 
+static nexa_err_t esp_power_get_status_fn(void *ctx, nexa_power_status_t *out) {
+    (void)ctx;
+    if (!out) return NEXA_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    int mv = -1, raw = -1;
+    bool cal = false;
+    es3c35p_adc_read_bat_detail(&mv, &raw, &cal);
+    out->before_trim_mv = mv;
+    if (!cal || mv < 2500 || mv > 4300) mv = -1;
+    if (mv > 0) {
+        mv += s_bat_cal_mv;
+    }
+    out->vbat_mv = mv;
+    out->adc_raw = raw;
+    out->adc_calibrated = cal;
+    bool usb_conn = false;
+    bool usb_data = false;
+    nexa_esp_power_get_usb_activity(&usb_conn, &usb_data);
+    out->usb_connected = usb_conn;
+    out->usb_data_active = usb_data;
+    out->power_saving = s_power_saving_enabled;
+    static uint64_t previous;
+    uint64_t now = esp_monotonic_ms(NULL);
+    if (now - previous > 75000ULL) s_bat_filter.initialized = false;
+    previous = now;
+    out->sample_ms = now;
+    nexa_power_filter_apply(&s_bat_filter, out);
+    return NEXA_OK;
+}
+
+static nexa_err_t esp_power_set_saving_fn(void *ctx, bool enabled) {
+    (void)ctx;
+    s_power_saving_enabled = enabled;
+    return NEXA_OK;
+}
+
+static void esp_power_set_cal_mv_fn(void *ctx, int16_t offset_mv) {
+    (void)ctx;
+    if (offset_mv < -300) offset_mv = -300;
+    if (offset_mv > 300) offset_mv = 300;
+    s_bat_cal_mv = offset_mv;
+    s_bat_filter.initialized = false;
+}
+
+
+#if CONFIG_PM_ENABLE
+/* Keep the APB clock stable while peripherals are active. */
+static esp_pm_lock_handle_t s_foreground;
+static bool s_held;
+static void standby_budget(void *ctx, bool idle) {
+    (void)ctx;
+    if (idle && s_held) {
+        if (esp_pm_lock_release(s_foreground) == ESP_OK) s_held = false;
+    } else if (!idle && !s_held) {
+        if (esp_pm_lock_acquire(s_foreground) == ESP_OK) s_held = true;
+    }
+}
+#endif
+
+extern bool bot_send_https(const bot_api_t *, const uint8_t *, size_t);
+extern bool bot_read_reply(char *, size_t);
 void nexa_esp_hal_init(nexa_hal_t *hal) {
     memset(hal, 0, sizeof(*hal));
     if (nvs_open("nexa_cfg", NVS_READWRITE, &s_hal_ctx.nvs) == ESP_OK) {
@@ -770,6 +883,7 @@ void nexa_esp_hal_init(nexa_hal_t *hal) {
     hal->audio_stop_play = esp_audio_stop_play_fn;
     hal->audio_is_playing = esp_audio_is_playing_fn;
     hal->audio_set_volume = esp_audio_set_vol_fn;
+    hal->audio_preview = esp_audio_preview_fn;
     hal->audio_play_beep = esp_audio_beep_fn;
     hal->audio_voice_start = esp_audio_voice_start_fn;
     hal->audio_voice_stop = esp_audio_voice_stop_fn;
@@ -825,16 +939,30 @@ void nexa_esp_hal_init(nexa_hal_t *hal) {
     hal->mqtt_subscribe = esp_mqtt_sub_fn;
     hal->mqtt_publish = esp_mqtt_pub_fn;
     hal->mqtt_get_status = esp_mqtt_get_fn;
-    hal->uart_open = esp_uart_open_fn;
-    hal->uart_close = esp_uart_close_fn;
-    hal->uart_is_open = esp_uart_is_open_fn;
-    hal->uart_send = esp_uart_send_fn;
-    hal->uart_get_log = esp_uart_get_log_fn;
-    hal->uart_clear_log = esp_uart_clear_fn;
-    hal->gpio_set_dir = esp_gpio_dir_fn;
-    hal->gpio_write = esp_gpio_wr_fn;
-    hal->gpio_read = esp_gpio_rd_fn;
+    hal->bot_pcm = es3c35p_audio_voice_get_buffer;
+    hal->bot_clear = es3c35p_audio_voice_clear;
+    hal->bot_send = bot_send_https;
+    hal->bot_result = bot_read_reply;
+    hal->i2c_probe = probe_external;
     hal->adc_read_bat_mv = esp_adc_bat_fn;
+    hal->power_get_status = esp_power_get_status_fn;
+    hal->power_set_saving = esp_power_set_saving_fn;
+    hal->power_set_cal_mv = esp_power_set_cal_mv_fn;
+#if CONFIG_PM_ENABLE
+    esp_pm_config_t config = {.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+                              .min_freq_mhz = 80, .light_sleep_enable = false};
+    if (esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "nexa-ui", &s_foreground) == ESP_OK) {
+        standby_budget(NULL, false);
+        if (s_held && esp_pm_configure(&config) == ESP_OK) hal->standby_budget = standby_budget;
+        else {
+            standby_budget(NULL, true);
+            if (!s_held) {
+                (void)esp_pm_lock_delete(s_foreground);
+                s_foreground = NULL;
+            }
+        }
+    }
+#endif
     nexa_backend_init_disconnected(&hal->backend);
     hal->backend.get_state = esp_backend_get_state;
     hal->backend.get_status_label = esp_backend_status_label;

@@ -1,5 +1,7 @@
 #include "nexa/companion.h"
+#include "nexa/gps_nmea.h"
 #include "nexa/hal.h"
+#include "nexa/power_mgr.h"
 #include "nexa/radxa_proto.h"
 #include "nexa/recorder_ctrl.h"
 
@@ -51,6 +53,9 @@ typedef struct {
     bool sim_uart_open;
     char sim_uart_log[512];
     int sim_gpio_val[48];
+    bool sim_power_saving;
+    int16_t trim_mv;
+    nexa_gps_status_t sim_gps;
     nexa_radxa_telemetry_t sim_radxa;
     nexa_radxa_full_t sim_radxa_full;
 } sim_hal_ctx_t;
@@ -404,14 +409,19 @@ static void sim_get_device_info(void *ctx, nexa_device_info_t *out) {
     out->uptime_ms = sim_monotonic_ms(s);
     out->fw_version = NEXA_FW_VERSION;
     out->board_name = "ES3C35P (Host Simulator)";
+    out->cpu_freq_mhz = 240;
     out->heap_free_bytes = 264 * 1024;
     out->heap_total_bytes = 320 * 1024;
+    out->heap_largest_dma_bytes = 128 * 1024;
     out->psram_free_bytes = 7950 * 1024;
     out->psram_total_bytes = 8192 * 1024;
     out->flash_size_bytes = 16 * 1024 * 1024;
     out->sd_mounted = s->sd_enabled;
     out->sd_total_mb = s->sd_enabled ? 4096 : 0;
     out->sd_free_mb = s->sd_enabled ? 3512 : 0;
+    out->touch_available = true;
+    out->usb_connected = true;
+    out->reset_reason = "Power-On";
     out->audio_available = s->audio_enabled;
     out->rgb_available = true;
     out->is_simulator = true;
@@ -935,6 +945,12 @@ static nexa_err_t sim_nvs_set_str(void *ctx, const char *key, const char *val) {
     return NEXA_ERR_FULL;
 }
 
+static bool sim_audio_preview(void *ctx) {
+    (void)ctx;
+    puts("[SIM] Speaker preview requested (no physical output)");
+    return true;
+}
+
 static void sim_audio_play_beep(void *ctx, uint16_t freq_hz, uint16_t duration_ms) {
     (void)ctx;
     printf("[SIM BEEP] %u Hz for %u ms\n", (unsigned)freq_hz, (unsigned)duration_ms);
@@ -1092,6 +1108,51 @@ static int sim_gpio_read(void *ctx, int pin) {
 
 static int sim_adc_read_bat_mv(void *ctx) { (void)ctx; return 4120; }
 
+static nexa_err_t sim_power_get_status(void *ctx, nexa_power_status_t *out) {
+    sim_hal_ctx_t *s = (sim_hal_ctx_t *)ctx;
+    if (!out) return NEXA_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    out->before_trim_mv = 4120;
+    out->vbat_mv = 4120 + s->trim_mv;
+    out->adc_raw = 2560;
+    out->adc_calibrated = true;
+    out->usb_connected = true;
+    out->usb_data_active = s->sim_radxa.connected;
+    out->power_saving = s->sim_power_saving;
+    nexa_power_eval(out);
+    return NEXA_OK;
+}
+
+static void sim_set_cal(void *ctx, int16_t offset) {
+    ((sim_hal_ctx_t *)ctx)->trim_mv = offset;
+}
+
+static nexa_err_t sim_power_set_saving(void *ctx, bool enabled) {
+    sim_hal_ctx_t *s = (sim_hal_ctx_t *)ctx;
+    s->sim_power_saving = enabled;
+    return NEXA_OK;
+}
+
+static nexa_err_t sim_gps_open(void *ctx, uint32_t baud) {
+    sim_hal_ctx_t *s = (sim_hal_ctx_t *)ctx;
+    nexa_gps_init(&s->sim_gps, baud ? baud : 38400U);
+    s->sim_gps.uart_open = true;
+    return NEXA_OK;
+}
+
+static void sim_gps_close(void *ctx) {
+    sim_hal_ctx_t *s = (sim_hal_ctx_t *)ctx;
+    s->sim_gps.uart_open = false;
+    s->sim_gps.connected = false;
+    s->sim_gps.has_fix = false;
+}
+
+static nexa_err_t sim_gps_poll(void *ctx, nexa_gps_status_t *out) {
+    sim_hal_ctx_t *s = (sim_hal_ctx_t *)ctx;
+    if (out) *out = s->sim_gps;
+    return s->sim_gps.uart_open ? NEXA_OK : NEXA_ERR_UNAVAILABLE;
+}
+
 void nexa_sim_hal_init(nexa_hal_t *hal, const char *sd_root, const char *nvs_path,
                        bool sd_enabled, bool audio_enabled) {
     sim_hal_ctx_t *s = (sim_hal_ctx_t *)calloc(1, sizeof(sim_hal_ctx_t));
@@ -1131,6 +1192,7 @@ void nexa_sim_hal_init(nexa_hal_t *hal, const char *sd_root, const char *nvs_pat
     hal->audio_stop_play = sim_audio_stop_play;
     hal->audio_is_playing = sim_audio_is_playing;
     hal->audio_set_volume = sim_audio_set_vol;
+    hal->audio_preview = sim_audio_preview;
     hal->audio_play_beep = sim_audio_play_beep;
     hal->audio_voice_start = sim_audio_voice_start;
     hal->audio_voice_stop = sim_audio_voice_stop;
@@ -1203,5 +1265,12 @@ void nexa_sim_hal_init(nexa_hal_t *hal, const char *sd_root, const char *nvs_pat
     hal->gpio_write = sim_gpio_write;
     hal->gpio_read = sim_gpio_read;
     hal->adc_read_bat_mv = sim_adc_read_bat_mv;
+    hal->power_get_status = sim_power_get_status;
+    hal->power_set_saving = sim_power_set_saving;
+    hal->power_set_cal_mv = sim_set_cal;
+    hal->gps_open = sim_gps_open;
+    hal->gps_close = sim_gps_close;
+    hal->gps_poll = sim_gps_poll;
+    (void)sim_gps_open(s, 38400U);
     nexa_backend_init_disconnected(&hal->backend);
 }

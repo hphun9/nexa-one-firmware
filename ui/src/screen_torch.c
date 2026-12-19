@@ -29,17 +29,22 @@ typedef struct {
     lv_timer_t *timer;
 } torch_ctx_t;
 
+static void apply_rgb_display(torch_ctx_t *ctx) {
+    lv_obj_set_style_bg_color(ctx->preview_dot, lv_color_make(ctx->r, ctx->g, ctx->b), 0);
+    char b[32];
+    snprintf(b, sizeof(b), "R:%u  G:%u  B:%u", (unsigned)ctx->r, (unsigned)ctx->g, (unsigned)ctx->b);
+    lv_label_set_text(ctx->lbl_rgb_val, b);
+}
+
 static void apply_rgb(nexa_ui_app_t *app, torch_ctx_t *ctx) {
+    app->led_manual_override = true;
     app->last_rgb_r = ctx->r;
     app->last_rgb_g = ctx->g;
     app->last_rgb_b = ctx->b;
     if (app->hal && app->hal->set_rgb) {
         app->hal->set_rgb(app->hal->ctx, ctx->r, ctx->g, ctx->b);
     }
-    lv_obj_set_style_bg_color(ctx->preview_dot, lv_color_make(ctx->r, ctx->g, ctx->b), 0);
-    char b[32];
-    snprintf(b, sizeof(b), "R:%u  G:%u  B:%u", (unsigned)ctx->r, (unsigned)ctx->g, (unsigned)ctx->b);
-    lv_label_set_text(ctx->lbl_rgb_val, b);
+    apply_rgb_display(ctx);
 }
 
 static void start_lamp(nexa_ui_app_t *app, lamp_mode_t m) {
@@ -276,6 +281,6 @@ void nexa_screen_torch_build(nexa_ui_app_t *app) {
     lv_obj_align(ctx->lbl_lamp_hint, LV_ALIGN_BOTTOM_MID, 0, -14);
     lv_obj_add_flag(ctx->lamp_overlay, LV_OBJ_FLAG_HIDDEN);
 
-    apply_rgb(app, ctx);
+    apply_rgb_display(ctx);
     ctx->timer = lv_timer_create(on_torch_timer, 200, app);
 }

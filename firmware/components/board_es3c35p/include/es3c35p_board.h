@@ -3,6 +3,7 @@
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 #include "lvgl.h"
+#include "nexa/gps_nmea.h"
 #include "nexa/hal.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -18,9 +19,17 @@ i2c_master_bus_handle_t es3c35p_board_get_i2c_bus(void);
 
 esp_err_t es3c35p_display_init(lv_display_t **out_disp);
 void es3c35p_display_set_backlight(uint8_t pct);
+/* Caller holds LVGL and owns USB, excluding new work during one idle slice. */
+bool es3c35p_display_park(void);
+bool es3c35p_audio_quiet(void);
+bool es3c35p_wifi_quiet(void);
+bool es3c35p_ble_quiet(void);
+bool es3c35p_net_quiet(void);
+bool es3c35p_gps_resync(void);
 
 esp_err_t es3c35p_touch_init(i2c_master_bus_handle_t bus, lv_display_t *disp,
                              es3c35p_touch_activity_cb_t activity_cb, void *cb_ctx);
+bool es3c35p_touch_is_available(void);
 
 esp_err_t es3c35p_sd_mount(void);
 void es3c35p_sd_unmount(void);
@@ -37,11 +46,13 @@ nexa_err_t es3c35p_audio_start_play(const char *rel_wav_path);
 void es3c35p_audio_stop_play(void);
 bool es3c35p_audio_is_playing(void);
 void es3c35p_audio_set_volume(uint8_t vol_pct, bool muted);
+bool es3c35p_audio_preview(void);
 void es3c35p_audio_play_beep(uint16_t freq_hz, uint16_t duration_ms);
 nexa_err_t es3c35p_audio_voice_start(void);
 nexa_err_t es3c35p_audio_voice_stop(uint32_t *out_bytes);
 void es3c35p_audio_voice_status(bool *out_active, uint32_t *out_elapsed_ms,
                               uint8_t *out_level_pct, uint32_t *out_bytes);
+void es3c35p_audio_voice_clear(void);
 void es3c35p_audio_voice_get_buffer(const uint8_t **out_ptr, uint32_t *out_bytes);
 
 esp_err_t es3c35p_led_init(void);
@@ -97,6 +108,12 @@ nexa_err_t es3c35p_gpio_set_dir(int pin, bool output);
 nexa_err_t es3c35p_gpio_write(int pin, bool high);
 int es3c35p_gpio_read(int pin);
 int es3c35p_adc_read_bat_mv(void);
+void es3c35p_adc_read_bat_detail(int *out_mv, int *out_raw, bool *out_calibrated);
+
+/* GPS NEO-M10N (UART0 GPIO43 TX / GPIO44 RX, mutually exclusive with raw Serial Term) */
+nexa_err_t es3c35p_gps_open(uint32_t baud);
+void es3c35p_gps_close(void);
+nexa_err_t es3c35p_gps_poll(nexa_gps_status_t *out);
 
 #ifdef __cplusplus
 }

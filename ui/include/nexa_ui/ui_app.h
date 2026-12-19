@@ -7,7 +7,9 @@
 #include "nexa/companion.h"
 #include "nexa/file_browser.h"
 #include "nexa/focus_timer.h"
+#include "nexa/gps_nmea.h"
 #include "nexa/hal.h"
+#include "nexa/power_mgr.h"
 #include "nexa/settings_store.h"
 
 #ifdef __cplusplus
@@ -73,10 +75,22 @@ typedef struct {
     lv_obj_t *lbl_sd;
     lv_obj_t *pill_rx;
     lv_obj_t *lbl_rx;
+    lv_obj_t *pill_bat;
+    lv_obj_t *lbl_bat_pill;
     lv_obj_t *lbl_sim;
     lv_obj_t *lbl_uptime;
+    lv_obj_t *btn_lock;
+    lv_obj_t *lbl_lock;
     lv_obj_t *content_area;
     lv_obj_t *sleep_overlay;
+    bool touch_down, wait_touch_up;
+    uint32_t mirror_session;
+    uint64_t tap_start, tap_release, tap_until;
+    nexa_aod_t idle_mode;
+    struct {
+        lv_obj_t *face, *date, *pct, *volts, *fill, *outline, *cap;
+        int last_minute;
+    } aod;
 
     /* Status-bar dirty cache to skip redundant LVGL redraws */
     bool sb_inited;
@@ -87,10 +101,21 @@ typedef struct {
     int8_t sb_wifi_kind;
     bool sb_sd_ok;
     bool sb_radxa_conn;
+    int8_t sb_bat_kind;
+    char sb_bat_txt[16];
     bool sb_focus_vis;
     bool sb_focus_run;
     char sb_focus_txt[20];
     char sb_time_txt[16];
+
+    /* Power Manager & Status LED runtime state */
+    bool led_manual_override;
+    nexa_power_status_t last_power;
+    uint64_t last_power_poll_ms;
+    nexa_led_policy_state_t led_policy_state;
+    uint32_t light_seconds; /* wall time around successful sleep calls this boot */
+    bool power_saving_applied;
+    uint8_t last_applied_bl;
 
     /* Screen-local state pointer cleaned up on switch */
     uint8_t radxa_tab; /* 0=Mon, 1=AI, 2=Term, 3=Net, 4=Tasks, 5=Files */
@@ -104,6 +129,12 @@ typedef struct {
     uint8_t last_rgb_r;
     uint8_t last_rgb_g;
     uint8_t last_rgb_b;
+
+    /* Pending Map target handoff from Voice AI / Search */
+    bool map_pending_target;
+    char map_target_name[48];
+    double map_target_lat;
+    double map_target_lon;
 } nexa_ui_app_t;
 
 const nexa_palette_t *nexa_theme_palette(nexa_theme_id_t theme);
@@ -131,6 +162,7 @@ void nexa_ui_loading_tick(nexa_loading_box_t *box);
 /* App lifecycle & navigation */
 void nexa_ui_init(nexa_ui_app_t *app, const nexa_hal_t *hal);
 void nexa_ui_navigate(nexa_ui_app_t *app, nexa_screen_id_t screen);
+void nexa_ui_navigate_map_target(nexa_ui_app_t *app, const char *name, double lat, double lon);
 void nexa_ui_navigate_radxa(nexa_ui_app_t *app, uint8_t tab);
 void nexa_ui_navigate_radxa_net_bt(nexa_ui_app_t *app);
 void nexa_ui_set_back_override(nexa_ui_app_t *app, bool (*cb)(void *app_ptr));
@@ -138,8 +170,23 @@ void nexa_ui_save_rules(nexa_ui_app_t *app);
 void nexa_ui_rotate(nexa_ui_app_t *app, unsigned quarter_turns);
 void nexa_ui_refresh_theme(nexa_ui_app_t *app);
 void nexa_ui_set_label_if_changed(lv_obj_t *lbl, const char *txt);
-void nexa_ui_on_touch_activity(nexa_ui_app_t *app, bool pressed);
+LV_FONT_DECLARE(nexa_vi_14)
+LV_FONT_DECLARE(nexa_vi_16)
+void nexa_settings_power_labels(nexa_ui_app_t *app);
+bool nexa_settings_lamp_tick(nexa_ui_app_t *app, uint64_t now);
+void nexa_settings_stop_lamp(nexa_ui_app_t *app);
+void nexa_aod_build(nexa_ui_app_t *app);
+void nexa_aod_enter(nexa_ui_app_t *app, uint64_t now, bool manual);
+void nexa_aod_tick(nexa_ui_app_t *app, uint64_t now);
+void nexa_ui_sample_power(nexa_ui_app_t *app, uint64_t now);
+bool nexa_ui_on_touch_activity(nexa_ui_app_t *app, bool pressed);
 void nexa_ui_tick(nexa_ui_app_t *app);
+uint16_t nexa_ui_effective_timeout_sec(const nexa_settings_t *s);
+uint8_t nexa_ui_effective_brightness(const nexa_settings_t *s);
+void nexa_ui_apply_backlight_setting(nexa_ui_app_t *app);
+void nexa_ui_enter_screen_off(nexa_ui_app_t *app);
+void nexa_ui_wake_screen(nexa_ui_app_t *app);
+void nexa_ui_toggle_screen_off(nexa_ui_app_t *app);
 
 /* Individual screens (built inside app->content_area) */
 void nexa_screen_map_build(nexa_ui_app_t *app);
@@ -150,6 +197,11 @@ void nexa_screen_calc_build(nexa_ui_app_t *app);
 void nexa_screen_files_build(nexa_ui_app_t *app);
 void nexa_screen_recorder_build(nexa_ui_app_t *app);
 void nexa_screen_device_build(nexa_ui_app_t *app);
+void nexa_mirror_build(nexa_ui_app_t *app);
+void nexa_mirror_tick(nexa_ui_app_t *app, uint64_t now);
+uint32_t nexa_mirror_get(nexa_ui_app_t *app, uint32_t *last);
+bool nexa_mirror_present(nexa_ui_app_t *app, uint32_t session, uint32_t frame,
+                         const void *pixels, size_t size);
 void nexa_screen_touch_test_build(nexa_ui_app_t *app);
 void nexa_screen_settings_build(nexa_ui_app_t *app);
 void nexa_screen_about_build(nexa_ui_app_t *app);
@@ -159,12 +211,17 @@ void nexa_screen_radxa_build(nexa_ui_app_t *app);
 void nexa_screen_clock_build(nexa_ui_app_t *app);
 void nexa_screen_music_build(nexa_ui_app_t *app);
 void nexa_screen_weather_build(nexa_ui_app_t *app);
+void nexa_screen_i2c_build(nexa_ui_app_t *app);
+void nexa_bot_cancel(nexa_ui_app_t *app, bool leaving);
+void nexa_bot_tick(nexa_ui_app_t *app, uint64_t now);
 void nexa_screen_voice_build(nexa_ui_app_t *app);
 void nexa_screen_iot_build(nexa_ui_app_t *app);
 void nexa_screen_serial_build(nexa_ui_app_t *app);
 void nexa_screen_gpio_build(nexa_ui_app_t *app);
 void nexa_screen_games_build(nexa_ui_app_t *app);
 void nexa_screen_bt_build(nexa_ui_app_t *app);
+void nexa_screen_gps_build(nexa_ui_app_t *app);
+void nexa_screen_diag_build(nexa_ui_app_t *app);
 
 #ifdef __cplusplus
 }

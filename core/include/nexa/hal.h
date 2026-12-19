@@ -1,8 +1,11 @@
 #pragma once
 
 #include "nexa/app_types.h"
+#include "nexa/bot.h"
 #include "nexa/ble_ctrl.h"
+#include "nexa/gps_nmea.h"
 #include "nexa/iot_rules.h"
+#include "nexa/power_mgr.h"
 #include "nexa/radxa_proto.h"
 #include "nexa/wifi_ctrl.h"
 #include <stdbool.h>
@@ -78,6 +81,7 @@ typedef struct nexa_hal {
     void (*audio_stop_play)(void *ctx);
     bool (*audio_is_playing)(void *ctx);
     void (*audio_set_volume)(void *ctx, uint8_t vol_pct, bool muted);
+    bool (*audio_preview)(void *ctx); /* Settings only; false if busy */
     void (*audio_play_beep)(void *ctx, uint16_t freq_hz, uint16_t duration_ms);
     nexa_err_t (*audio_voice_start)(void *ctx);
     nexa_err_t (*audio_voice_stop)(void *ctx, uint32_t *out_bytes);
@@ -154,6 +158,12 @@ typedef struct nexa_hal {
     nexa_err_t (*mqtt_publish)(void *ctx, const char *topic, const char *payload);
     void (*mqtt_get_status)(void *ctx, nexa_mqtt_state_t *out);
 
+    void (*bot_pcm)(const uint8_t **pcm, uint32_t *bytes);
+    void (*bot_clear)(void);
+    bool (*bot_send)(const bot_api_t *, const uint8_t *, size_t);
+    bool (*bot_result)(char *, size_t);
+    int (*i2c_probe)(void *ctx, uint8_t address);
+
     /* UART0 Serial Terminal (P2 GPIO43 TX / GPIO44 RX) */
     nexa_err_t (*uart_open)(void *ctx, uint32_t baud);
     void (*uart_close)(void *ctx);
@@ -167,6 +177,17 @@ typedef struct nexa_hal {
     nexa_err_t (*gpio_write)(void *ctx, int pin, bool high);
     int (*gpio_read)(void *ctx, int pin);
     int (*adc_read_bat_mv)(void *ctx);
+
+    /* Power Manager (GPIO8 calibrated ADC + USB + LED policy) */
+    nexa_err_t (*power_get_status)(void *ctx, nexa_power_status_t *out);
+    nexa_err_t (*power_set_saving)(void *ctx, bool enabled);
+    void (*standby_budget)(void *ctx, bool idle);
+    void (*power_set_cal_mv)(void *ctx, int16_t offset_mv);
+
+    /* GPS NEO-M10N (UART0 GPIO43/44, independent from USB-Serial/JTAG) */
+    nexa_err_t (*gps_open)(void *ctx, uint32_t baud);
+    void (*gps_close)(void *ctx);
+    nexa_err_t (*gps_poll)(void *ctx, nexa_gps_status_t *out);
 } nexa_hal_t;
 
 #ifdef __cplusplus

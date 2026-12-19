@@ -1,4 +1,5 @@
 #include "es3c35p_board.h"
+#include <stdatomic.h>
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
@@ -47,6 +48,7 @@ static TaskHandle_t s_worker_task = NULL;
 static bool s_inited = false;
 static bool s_handlers_registered = false;
 static bool s_started = false;
+static bool s_stop_fault;
 static wifi_mode_t s_cur_mode = WIFI_MODE_NULL;
 static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
@@ -511,7 +513,7 @@ static void exec_cmd_off(void) {
     if (s_inited && s_started) {
         (void)esp_wifi_scan_stop();
         (void)esp_wifi_disconnect();
-        (void)esp_wifi_stop();
+        if (esp_wifi_stop() != ESP_OK) s_stop_fault = true;
         s_started = false;
         s_cur_mode = WIFI_MODE_NULL;
     }
@@ -553,13 +555,13 @@ static void exec_cmd_scan(bool passive) {
     if (s_started && s_cur_mode == WIFI_MODE_STA) {
         (void)esp_wifi_scan_stop();
         vTaskDelay(pdMS_TO_TICKS(80));
-        (void)esp_wifi_set_ps(WIFI_PS_NONE);
+        (void)esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
         (void)esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
     } else {
         if (s_started) {
             (void)esp_wifi_scan_stop();
             (void)esp_wifi_disconnect();
-            (void)esp_wifi_stop();
+            if (esp_wifi_stop() != ESP_OK) s_stop_fault = true;
             s_started = false;
             s_cur_mode = WIFI_MODE_NULL;
         }
@@ -581,7 +583,7 @@ static void exec_cmd_scan(bool passive) {
         }
         s_started = true;
         s_cur_mode = WIFI_MODE_STA;
-        (void)esp_wifi_set_ps(WIFI_PS_NONE);
+        (void)esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
         vTaskDelay(pdMS_TO_TICKS(150));
     }
 
@@ -634,7 +636,7 @@ static void exec_cmd_connect_sta(const wifi_cmd_t *cmd) {
     if (s_started) {
         (void)esp_wifi_scan_stop();
         (void)esp_wifi_disconnect();
-        (void)esp_wifi_stop();
+        if (esp_wifi_stop() != ESP_OK) s_stop_fault = true;
         s_started = false;
         s_cur_mode = WIFI_MODE_NULL;
     }
@@ -675,7 +677,7 @@ static void exec_cmd_connect_sta(const wifi_cmd_t *cmd) {
     }
     s_started = true;
     s_cur_mode = WIFI_MODE_STA;
-    (void)esp_wifi_set_ps(WIFI_PS_NONE);
+    (void)esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     vTaskDelay(pdMS_TO_TICKS(120));
 
     err = esp_wifi_connect();
@@ -709,7 +711,7 @@ static void exec_cmd_start_ap(const wifi_cmd_t *cmd) {
     if (s_started) {
         (void)esp_wifi_scan_stop();
         (void)esp_wifi_disconnect();
-        (void)esp_wifi_stop();
+        if (esp_wifi_stop() != ESP_OK) s_stop_fault = true;
         s_started = false;
         s_cur_mode = WIFI_MODE_NULL;
     }
@@ -763,11 +765,22 @@ static void exec_cmd_start_ap(const wifi_cmd_t *cmd) {
     ESP_LOGI(TAG, "SoftAP broadcasting SSID=%s CH=%u", cmd->ssid, (unsigned)ch);
 }
 
+/* A dequeue must never appear idle between removal and dispatch. The
+ * single consumer publishes busy while its item is still visible. */
+static atomic_bool s_quiet = true;
+bool es3c35p_wifi_quiet(void) {
+    return (!s_cmd_queue || !uxQueueMessagesWaiting(s_cmd_queue)) && atomic_load(&s_quiet);
+}
+
 static void wifi_worker_task(void *arg) {
     (void)arg;
     wifi_cmd_t cmd;
     for (;;) {
-        if (xQueueReceive(s_cmd_queue, &cmd, portMAX_DELAY) == pdTRUE) {
+        bool idle = !s_started && !s_httpd && !s_ping_hdl && !s_stop_fault;
+        atomic_store(&s_quiet, idle);
+        if (xQueuePeek(s_cmd_queue, &cmd, portMAX_DELAY) == pdTRUE) {
+            atomic_store(&s_quiet, false);
+            if (xQueueReceive(s_cmd_queue, &cmd, 0) != pdTRUE) continue;
             switch (cmd.type) {
                 case WIFI_CMD_OFF:            exec_cmd_off(); break;
                 case WIFI_CMD_SCAN:           exec_cmd_scan(false); break;

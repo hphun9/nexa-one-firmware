@@ -23,6 +23,7 @@ target_include_directories(lvgl PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${SDL2_PRE
 
 file(GLOB CORE_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/../core/src/*.c")
 file(GLOB UI_SRCS   "${CMAKE_CURRENT_SOURCE_DIR}/../ui/src/*.c")
+list(FILTER UI_SRCS EXCLUDE REGEX "/screen_(bt|calculator|device|focus|games|gpio|gps|iot|radxa|serial|torch|weather)[.]c$")
 
 add_executable(nexa_sim
     src/main_sim.c
