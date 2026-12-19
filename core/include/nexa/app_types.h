@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define NEXA_FW_VERSION "0.9.3-pocket"
+#define NEXA_FW_VERSION "0.9.4-alpha"
 #define NEXA_PRODUCT_NAME "NEXA ONE"
 #define NEXA_EDITION_NAME "Standard"
 

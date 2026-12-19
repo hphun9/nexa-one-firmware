@@ -264,6 +264,8 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(find_btn_with_label(app.content_area, "Nói"));
     CHECK(find_btn_with_label(app.content_area, "Local"));
     CHECK(save_view(dir,"alpha") == 0);
+    lv_obj_t *face=child_type(app.content_area,&lv_canvas_class);
+    CHECK(face && lv_obj_get_width(face)>=180 && lv_obj_get_height(face)>=116);
     tap(mouse,415,66);
     CHECK(find_btn_with_label(app.content_area,"API key"));
     CHECK(save_view(dir,"api") == 0);
@@ -284,7 +286,8 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(!capturing && cleared==1 && !sends && saved_example[0]);
     nexa_ui_navigate(&app,NEXA_SCREEN_LAUNCHER);
     nexa_ui_navigate(&app,NEXA_SCREEN_VOICE); lv_refr_now(NULL);
-    tap(mouse,230,292); tap(mouse,230,292);
+    tap(mouse,230,292); CHECK(save_view(dir,"alpha-listen")==0); tap(mouse,230,292);
+    CHECK(save_view(dir,"alpha-smile")==0);
     CHECK(!capturing && !sends && find_btn_with_label(app.content_area,"Chào cậu! Tớ là Alpha. Hôm nay cậu thế nào?"));
     tap(mouse,230,292); CHECK(capturing);
     nexa_bot_tick(&app,test_now+4001);CHECK(!capturing && !sends);
@@ -315,8 +318,9 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(!sends && find_btn_with_label(app.content_area,"Gửi"));
     tap(mouse,65,288); CHECK(!sends && !capturing);
     tap(mouse,226,287);tap(mouse,226,287);tap(mouse,226,287);
-    CHECK(sends==1);nexa_bot_tick(&app,test_now+2500);lv_refr_now(NULL);
+    CHECK(sends==1); CHECK(save_view(dir,"alpha-think")==0);nexa_bot_tick(&app,test_now+2500);lv_refr_now(NULL);
     CHECK(find_btn_with_label(app.content_area,"Test API"));
+    CHECK(save_view(dir,"alpha-reply")==0);
     tap(mouse,226,287);CHECK(capturing);
     nexa_ui_toggle_screen_off(&app); CHECK(!capturing && sends==1);
     CHECK(app.wake_guard.asleep);
@@ -324,6 +328,27 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(app.current_screen==NEXA_SCREEN_VOICE && !app.wake_guard.asleep);
     lv_refr_now(NULL);
     CHECK(find_btn_with_label(app.content_area,"Local"));
+    /* Synthetic input only. No remote reads of this credential. */
+    char fake[201]; memset(fake,'x',200);memcpy(fake,"sk-",3);fake[200]=0;
+    CHECK(!nexa_bot_usb_ready(&app));
+    CHECK(!nexa_bot_import(&app,fake));
+    tap(mouse,410,67);
+    CHECK(find_btn_with_label(app.content_area,"Nhận USB"));
+    tap(mouse,390,220);CHECK(nexa_bot_usb_ready(&app));
+    CHECK(!nexa_bot_import(&app,"short"));
+    test_now+=91000; nexa_bot_tick(&app,test_now);lv_refr_now(NULL);
+    CHECK(!nexa_bot_usb_ready(&app) && !nexa_bot_import(&app,fake));
+    tap(mouse,390,220);CHECK(nexa_bot_usb_ready(&app));
+    nexa_bot_cancel(&app,false);CHECK(!nexa_bot_import(&app,fake));lv_refr_now(NULL);
+    tap(mouse,410,67);tap(mouse,390,220);
+    CHECK(nexa_bot_import(&app,fake));lv_refr_now(NULL);
+    CHECK(!nexa_bot_import(&app,fake) && !find_btn_with_label(app.content_area,fake));
+    CHECK(find_btn_with_label(app.content_area,"gpt-audio-1.5") && !strstr(saved_api,fake));
+    CHECK(save_view(dir,"alpha-usb")==0);
+    tap(mouse,290,290);
+    CHECK(strstr(saved_api,fake) && strstr(saved_api,"https://api.openai.com/v1/chat/completions|") && sends==1);
+    CHECK(nexa_bot_usb_saved(&app));
+    puts("[PASS] Alpha USB: physical opt-in, expiry, cancel, fixed host, masked, local save, no send");
     nexa_ui_navigate(&app,NEXA_SCREEN_I2C);lv_refr_now(NULL);tap(mouse,243,273);
     CHECK(scans==110 && find_btn_with_label(app.content_area,"0x3C "));
     CHECK(save_view(dir,"bus-test")==0);

@@ -25,6 +25,15 @@ class Lite(unittest.TestCase):
         self.assertTrue('atomic_bool s_capture_requested' in audio)
         self.assertTrue('void es3c35p_audio_voice_clear(' in audio)
         self.assertTrue('nexa_bot_cancel(' in (root/'ui/src/aod.c').read_text())
+    def test_alpha_usb(self):
+        main=(root/'firmware/main/main.c').read_text()
+        self.assertIn('NEXA_CMD:ALPHA_STATUS',main)
+        self.assertIn('nexa_bot_import(&s_app',main)
+        self.assertIn('clear_usb_bytes(line',main)
+        self.assertIn('clear_usb_bytes(rxchunk',main)
+        bridge=main.split('static void alpha_line(')[1].split('static void view_line(')[0]
+        self.assertNotRegex(bridge,'ESP_LOG|printf|bot_send|nvs_')
+        self.assertIn('lvgl_port_lock',bridge)
     def test_live_read_only(self):
         main=(root/'firmware/main/main.c').read_text()
         self.assertTrue('NEXA_CMD:BOT' in main)

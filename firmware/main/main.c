@@ -424,6 +424,24 @@ static void poll_boot_button_lock(uint64_t now_ms) {
 /* RX and inflate belong exclusively to the link task. The canvas never borrows
  * worker memory. Don't take the LVGL lock for each chunk or while inflating. */
 static uint32_t view_session;
+static void clear_usb_bytes(void *p,size_t n) {
+    volatile uint8_t *s=p;
+    while (n--) *s++=0;
+}
+static void alpha_line(const char *line,size_t n) {
+    const char *msg="NEXA_RESP:ALPHA CLOSED\n";
+    static const char prefix[]="NEXA_CMD:ALPHA_IMPORT ";
+    if (s_ui_ready && strlen(line)==n && lvgl_port_lock(150)) {
+        if (!strcmp(line,"NEXA_CMD:ALPHA_STATUS")) {
+            if (nexa_bot_usb_ready(&s_app)) msg="NEXA_RESP:ALPHA READY\n";
+            else if (nexa_bot_usb_saved(&s_app)) msg="NEXA_RESP:ALPHA SAVED\n";
+        } else if (!strncmp(line,prefix,sizeof(prefix)-1) && nexa_bot_import(&s_app,line+sizeof(prefix)-1)) {
+            msg="NEXA_RESP:ALPHA STAGED\n";
+        }
+        lvgl_port_unlock();
+    }
+    usj_write_bytes(msg,strlen(msg));
+}
 static void view_line(const char *line) {
     bool query = !strcmp(line,"NEXA_CMD:VIEW");
     uint32_t id = query ? 0 : mirror_line(line,view_session,mono_ms());
@@ -495,6 +513,7 @@ static void radxa_link_task(void *arg) {
 
         if (!usb_serial_jtag_is_connected()) {
             if (view_session) { mirror_release(); view_session = 0; }
+            clear_usb_bytes(line,pos);
             pos = 0;
             dropping = false;
             if (sd_put_fp) {
@@ -522,14 +541,18 @@ static void radxa_link_task(void *arg) {
                 uint8_t ch = rxchunk[i];
                 if (ch == '\r' || ch == '\n') {
                     if (dropping) {
+                        clear_usb_bytes(line,pos);
                         dropping = false;
                         pos = 0;
                         continue;
                     }
                     if (pos > 0) {
                         line[pos] = '\0';
+                        size_t used=pos;
                         pos = 0;
-                        if (!strcmp(line,"NEXA_CMD:VIEW") || !strncmp(line,"MX",2)) {
+                        if (!strncmp(line,"NEXA_CMD:ALPHA_",sizeof("NEXA_CMD:ALPHA_")-1)) {
+                            alpha_line(line,used);
+                        } else if (!strcmp(line,"NEXA_CMD:VIEW") || !strncmp(line,"MX",2)) {
                             view_line(line);
                         } else if (line[0] == '{') {
                             uint64_t rx_ms = (uint64_t)(esp_timer_get_time() / 1000LL);
@@ -669,6 +692,7 @@ static void radxa_link_task(void *arg) {
                             }
                             sd_put_written = 0;
                         }
+                        clear_usb_bytes(line,used);
                     }
                 } else if (pos + 1 < 4096U) {
                     line[pos++] = (char)ch;
@@ -677,6 +701,7 @@ static void radxa_link_task(void *arg) {
                     dropping = true;
                 }
             }
+            clear_usb_bytes(rxchunk,(size_t)nread);
             if (nread < 512) break;
         }
 
