@@ -29,6 +29,11 @@ static bool is_sub_screen(nexa_screen_id_t id) {
 static void on_home_clicked(lv_event_t *e) {
     nexa_ui_app_t *app = (nexa_ui_app_t *)lv_event_get_user_data(e);
     if (!app) return;
+    if (app->current_screen==NEXA_SCREEN_LAUNCHER) {
+        app->portrait=!app->portrait;
+        nexa_ui_navigate(app,NEXA_SCREEN_LAUNCHER);
+        return;
+    }
     if (app->back_override_cb && app->back_override_cb(app)) {
         return;
     }
@@ -193,7 +198,8 @@ static void update_status_bar(nexa_ui_app_t *app) {
             nexa_ui_set_label_if_changed(app->lbl_home_ico, back_mode ? LV_SYMBOL_LEFT : LV_SYMBOL_HOME);
             lv_obj_clear_flag(app->btn_home, LV_OBJ_FLAG_HIDDEN);
         } else {
-            lv_obj_add_flag(app->btn_home, LV_OBJ_FLAG_HIDDEN);
+            nexa_ui_set_label_if_changed(app->lbl_home_ico, LV_SYMBOL_REFRESH);
+            lv_obj_remove_flag(app->btn_home, LV_OBJ_FLAG_HIDDEN);
         }
         app->sb_back_mode = back_mode;
     }
@@ -716,16 +722,24 @@ void nexa_ui_navigate(nexa_ui_app_t *app, nexa_screen_id_t screen) {
     lv_obj_clean(app->content_area);
     free(app->screen_ctx);
     app->screen_ctx = NULL;
-    if (app->current_screen == NEXA_SCREEN_MAP) nexa_ui_rotate(app, 0);
+    /* Keep wider utility screens at their native width, restoring portrait on return. */
+    bool tall=screen==NEXA_SCREEN_MIRROR ? app->pocket_portrait :
+              app->portrait && (screen==NEXA_SCREEN_LAUNCHER || screen==NEXA_SCREEN_VOICE || screen==NEXA_SCREEN_MAP);
+    nexa_ui_rotate(app,tall?1:0);
+    int width=tall?320:480, height=tall?480:320;
+    lv_obj_set_width(app->status_bar,width);
+    lv_obj_set_flag(app->lbl_uptime,LV_OBJ_FLAG_HIDDEN,tall);
+    lv_obj_set_flag(app->pill_sd,LV_OBJ_FLAG_HIDDEN,tall);
+    app->sb_inited=false;
 
     app->prev_screen = app->current_screen;
     app->current_screen = screen;
 
     if (screen == NEXA_SCREEN_BOOT || screen == NEXA_SCREEN_MAP || screen == NEXA_SCREEN_MIRROR) {
-        lv_obj_set_size(app->content_area, NEXA_SCREEN_WIDTH, NEXA_SCREEN_HEIGHT);
+        lv_obj_set_size(app->content_area, width,height);
         lv_obj_set_pos(app->content_area, 0, 0);
     } else {
-        lv_obj_set_size(app->content_area, NEXA_SCREEN_WIDTH, NEXA_CONTENT_H);
+        lv_obj_set_size(app->content_area,width,height-NEXA_STATUS_BAR_H);
         lv_obj_set_pos(app->content_area, 0, NEXA_STATUS_BAR_H);
     }
 

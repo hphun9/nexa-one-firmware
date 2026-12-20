@@ -32,8 +32,9 @@ static void local_exit(lv_event_t *e) {
     lv_indev_t *dev = lv_indev_active();
     lv_point_t pt = {-1, -1};
     if (dev) lv_indev_get_point(dev, &pt);
+    int w=app->pocket_portrait?320:480;
     if (code == LV_EVENT_PRESS_LOST || app->wake_guard.asleep ||
-        pt.x < 360 || pt.x >= 480 || pt.y < 0 || pt.y >= 28) {
+        pt.x < w-120 || pt.x >= w || pt.y < 0 || pt.y >= 28) {
         v->exit_armed = false;
         lv_label_set_text_static(v->exit_label, "Standard 2s");
         return;
@@ -59,7 +60,7 @@ static void local_exit(lv_event_t *e) {
 }
 
 /* Queue complete gestures, never unpaired button downs. LVGL has already
- * transformed the touch controller coordinates to the landscape viewport. */
+ * transformed the touch controller coordinates to the current viewport. */
 static void panel_input(lv_event_t *e) {
     lv_event_code_t code = lv_event_get_code(e);
     if (code != LV_EVENT_PRESSED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
@@ -70,7 +71,7 @@ static void panel_input(lv_event_t *e) {
     if (!dev || !v->frame || code == LV_EVENT_PRESS_LOST) { v->tracking = false; return; }
     lv_point_t p;
     lv_indev_get_point(dev, &p);
-    if (p.x < 0 || p.y < 0 || p.x >= 480 || p.y >= 320) { v->tracking = false; return; }
+    if (p.x < 0 || p.y < 0 || p.x >= (app->pocket_portrait?320:480) || p.y >= (app->pocket_portrait?480:320)) { v->tracking = false; return; }
     uint64_t now = app->hal->monotonic_ms(app->hal->ctx);
     if (code == LV_EVENT_PRESSED) {
         v->tracking = true;
@@ -101,18 +102,28 @@ bool nexa_mirror_pop(nexa_ui_app_t *app, uint32_t session, nexa_gesture_t *out) 
     return false;
 }
 
+static void rotate_pocket(lv_event_t *e) {
+    nexa_ui_app_t *app=lv_event_get_user_data(e);
+    if (app->current_screen!=NEXA_SCREEN_MIRROR || app->wake_guard.asleep) return;
+    app->pocket_portrait=!app->pocket_portrait;
+    nexa_ui_navigate(app,NEXA_SCREEN_MIRROR);
+}
+
 void nexa_mirror_build(nexa_ui_app_t *app) {
     lv_obj_t *root = app->content_area;
     mirror_t *v = calloc(1, sizeof(*v));
     if (!v) { nexa_ui_navigate(app, NEXA_SCREEN_LAUNCHER); return; }
     app->screen_ctx = v;
-    if (!++app->mirror_session) ++app->mirror_session;
+    /* Bit 30 selects 320x480; low bits identify a fresh session on rotation. */
+    uint32_t serial=(app->mirror_session+1U)&0x3fffffffU;
+    app->mirror_session=(serial?serial:1U)|(app->pocket_portrait?0x40000000U:0U);
+    int w=app->pocket_portrait?320:480,h=app->pocket_portrait?480:320;
     v->canvas = lv_canvas_create(root);
-    lv_canvas_set_buffer(v->canvas, v->pixels, 480, 320, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_set_buffer(v->canvas, v->pixels, w, h, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(v->canvas, 0, 0);
     v->hint = lv_obj_create(root);
     lv_obj_remove_style_all(v->hint);
-    lv_obj_set_size(v->hint, 480, 320);
+    lv_obj_set_size(v->hint, w,h);
     lv_obj_remove_flag(v->hint, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *title = lv_label_create(v->hint);
     lv_label_set_text(title, "Radxa Zero 3W");
@@ -124,6 +135,7 @@ void nexa_mirror_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_font(desc, &nexa_vi_16, 0);
     lv_obj_set_style_text_align(desc, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(desc,"Đang chờ hình qua cổng USB HOST...\n\nGiữ Standard 2 giây rồi thả để về Home");
+    lv_obj_set_width(desc,w-22);
     lv_obj_align(desc, LV_ALIGN_CENTER, 0, 18);
     lv_obj_add_flag(v->canvas, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(v->canvas, LV_OBJ_FLAG_SCROLLABLE);
@@ -132,7 +144,7 @@ void nexa_mirror_build(nexa_ui_app_t *app) {
     lv_obj_t *exit_btn = lv_obj_create(root);
     lv_obj_remove_style_all(exit_btn);
     lv_obj_set_size(exit_btn,120,28);
-    lv_obj_set_pos(exit_btn,360,0);
+    lv_obj_set_pos(exit_btn,w-120,0);
     lv_obj_set_style_bg_color(exit_btn,lv_color_hex(0x165354),0);
     lv_obj_set_style_bg_opa(exit_btn,LV_OPA_COVER,0);
     lv_obj_set_style_radius(exit_btn,6,0);
@@ -144,6 +156,16 @@ void nexa_mirror_build(nexa_ui_app_t *app) {
     lv_label_set_text_static(v->exit_label,"Standard 2s");
     lv_obj_center(v->exit_label);
     lv_obj_add_event_cb(exit_btn,local_exit,LV_EVENT_ALL,app);
+    lv_obj_t *turn=lv_button_create(root);
+    lv_obj_set_size(turn,48,28);
+    lv_obj_set_pos(turn,w-172,0);
+    lv_obj_set_style_bg_color(turn,lv_color_hex(0x165354),0);
+    lv_obj_set_style_shadow_width(turn,0,0);
+    lv_obj_set_style_pad_all(turn,0,0);
+    lv_obj_t *ico=lv_label_create(turn);
+    lv_label_set_text_static(ico,LV_SYMBOL_REFRESH);
+    lv_obj_center(ico);
+    lv_obj_add_event_cb(turn,rotate_pocket,LV_EVENT_CLICKED,app);
 }
 
 /* All helpers run under the LVGL lock. A frame from a closed view is invalid. */

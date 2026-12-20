@@ -177,6 +177,32 @@ static lv_obj_t *child_type(lv_obj_t *parent,const lv_obj_class_t *type) {
     }
     return NULL;
 }
+/* The talk sprite is the launcher at 2x, with the page color behind it. */
+static bool same_alpha(lv_obj_t *face,nexa_ui_app_t *app,nexa_alpha_state_t state,unsigned frame) {
+    if (!face || lv_obj_get_width(face)!=128 || lv_obj_get_height(face)!=128) return false;
+    lv_obj_t *ref=nexa_alpha_create(app->content_area,4);
+    nexa_palette_t pal=*nexa_theme_palette(app->settings.theme);
+    pal.surface=pal.bg;
+    nexa_alpha_draw(ref,state,&pal,frame,4);
+    lv_draw_buf_t *small=lv_canvas_get_draw_buf(ref), *big=lv_canvas_get_draw_buf(face);
+    bool match=small && small->data && big && big->data;
+    for (int y=0;y<128 && match;y++) {
+        const uint16_t *a=(const uint16_t *)(small->data+(y/2)*small->header.stride);
+        const uint16_t *b=(const uint16_t *)(big->data+y*big->header.stride);
+        for (int x=0;x<128;x++) if (b[x]!=a[x/2]) { match=false; break; }
+    }
+    lv_obj_delete(ref);
+    return match;
+}
+static bool tile_sd(void *p) { (void)p;return true; }
+static bool tile_exists(void *p,const char *path) {
+    (void)p;return !strncmp(path,"/maps/13/",9) || !strncmp(path,"/maps/14/",9);
+}
+static nexa_err_t tile_read(void *p,const char *path,size_t offset,uint8_t *buf,
+                            size_t len,size_t *got,uint32_t *total) {
+    if(offset || len!=131072 || !tile_exists(p,path))return (nexa_err_t)-1;
+    memset(buf,0x53,len);*got=len;*total=(uint32_t)len;return NEXA_OK;
+}
 static int test_map(nexa_hal_t *hal, const char *dir) {
     lv_display_t *disp = lv_display_create(320, 480);
     static uint16_t buf[480 * 20];
@@ -194,6 +220,16 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     nexa_ui_navigate(&app, NEXA_SCREEN_LAUNCHER);
     lv_refr_now(NULL);
     CHECK(save_view(dir, "launcher") == 0);
+    tap(mouse,30,17);CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+    CHECK(save_view(dir,"home-tall")==0);
+    tap(mouse,45,100);CHECK(app.current_screen==NEXA_SCREEN_VOICE);
+    CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+    CHECK(save_view(dir,"alpha-tall")==0);
+    tap(mouse,268,64);CHECK(find_btn_with_label(app.content_area,"Nhận USB"));
+    CHECK(save_view(dir,"api-tall")==0);
+    tap(mouse,30,17);CHECK(app.current_screen==NEXA_SCREEN_LAUNCHER);
+    tap(mouse,30,17);CHECK(lv_display_get_horizontal_resolution(NULL)==480);
+    puts("[PASS] Standard portrait home, Alpha, API and return");
     CHECK(find_btn_with_label(app.content_area, "Radxa USB"));
     tap(mouse,70,208);
     CHECK(find_btn_with_label(app.content_area,"Radxa Zero 3W"));
@@ -240,6 +276,22 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     uint32_t fresh=nexa_mirror_get(&app,&prev_frame);
     CHECK(fresh && fresh!=epoch && !nexa_mirror_present(&app,epoch,22,example,sizeof(example)));
     epoch=fresh;
+    tap(mouse,330,14);
+    CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+    uint32_t portrait=nexa_mirror_get(&app,&prev_frame);
+    CHECK((portrait & 0x40000000u) && !prev_frame);
+    CHECK(!nexa_mirror_present(&app,epoch,11,example,sizeof(example)));
+    CHECK(nexa_mirror_present(&app,portrait,12,example,sizeof(example)));
+    lv_refr_now(NULL);tap(mouse,270,421);
+    CHECK(nexa_mirror_pop(&app,portrait,&g) && g.x==270 && g.y==421);
+    pointer(mouse,249,14,true);test_now+=2050;pointer(mouse,249,14,false);
+    CHECK(app.current_screen==NEXA_SCREEN_LAUNCHER && lv_display_get_horizontal_resolution(NULL)==480);
+    tap(mouse,70,208);CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+    CHECK(save_view(dir,"pocket-tall")==0);
+    tap(mouse,165,14);CHECK(lv_display_get_horizontal_resolution(NULL)==480);
+    epoch=nexa_mirror_get(&app,&prev_frame);
+    CHECK(epoch && !(epoch & 0x40000000u) && !prev_frame);
+    puts("[PASS] Tall Pocket: new session, bounds, touch, local hold and rotate back");
     CHECK(nexa_mirror_present(&app,epoch,11,example,sizeof(example)));
     nexa_mirror_tick(&app,test_now+4600);
     CHECK(nexa_mirror_get(&app,&prev_frame)==epoch && !prev_frame);
@@ -265,7 +317,11 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(find_btn_with_label(app.content_area, "Local"));
     CHECK(save_view(dir,"alpha") == 0);
     lv_obj_t *face=child_type(app.content_area,&lv_canvas_class);
-    CHECK(face && lv_obj_get_width(face)>=180 && lv_obj_get_height(face)>=116);
+    CHECK(face && lv_canvas_get_draw_buf(face) && lv_canvas_get_draw_buf(face)->data);
+    CHECK(*(const uint16_t *)lv_canvas_get_draw_buf(face)->data==
+          lv_color_to_u16(nexa_theme_palette(app.settings.theme)->bg));
+    CHECK(same_alpha(face,&app,NEXA_ALPHA_IDLE,0));
+    puts("[PASS] Alpha pixel: page background, launcher sprite doubled without filtering");
     tap(mouse,415,66);
     CHECK(find_btn_with_label(app.content_area,"API key"));
     CHECK(save_view(dir,"api") == 0);
@@ -286,8 +342,11 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(!capturing && cleared==1 && !sends && saved_example[0]);
     nexa_ui_navigate(&app,NEXA_SCREEN_LAUNCHER);
     nexa_ui_navigate(&app,NEXA_SCREEN_VOICE); lv_refr_now(NULL);
-    tap(mouse,230,292); CHECK(save_view(dir,"alpha-listen")==0); tap(mouse,230,292);
+    tap(mouse,230,292); CHECK(save_view(dir,"alpha-listen")==0);
+    CHECK(same_alpha(child_type(app.content_area,&lv_canvas_class),&app,NEXA_ALPHA_RECORDING,0));
+    tap(mouse,230,292);
     CHECK(save_view(dir,"alpha-smile")==0);
+    CHECK(same_alpha(child_type(app.content_area,&lv_canvas_class),&app,NEXA_ALPHA_HAPPY,0));
     CHECK(!capturing && !sends && find_btn_with_label(app.content_area,"Chào cậu! Tớ là Alpha. Hôm nay cậu thế nào?"));
     tap(mouse,230,292); CHECK(capturing);
     nexa_bot_tick(&app,test_now+4001);CHECK(!capturing && !sends);
@@ -318,9 +377,21 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(!sends && find_btn_with_label(app.content_area,"Gửi"));
     tap(mouse,65,288); CHECK(!sends && !capturing);
     tap(mouse,226,287);tap(mouse,226,287);tap(mouse,226,287);
-    CHECK(sends==1); CHECK(save_view(dir,"alpha-think")==0);nexa_bot_tick(&app,test_now+2500);lv_refr_now(NULL);
+    CHECK(sends==1); CHECK(save_view(dir,"alpha-think")==0);
+    CHECK(same_alpha(child_type(app.content_area,&lv_canvas_class),&app,NEXA_ALPHA_SCANNING,0));
+    nexa_bot_tick(&app,test_now+2500);lv_refr_now(NULL);
     CHECK(find_btn_with_label(app.content_area,"Test API"));
     CHECK(save_view(dir,"alpha-reply")==0);
+    face=child_type(app.content_area,&lv_canvas_class);
+    CHECK(!same_alpha(face,&app,NEXA_ALPHA_IDLE,0));
+    nexa_bot_tick(&app,test_now+240);lv_refr_now(NULL);
+    CHECK(same_alpha(face,&app,NEXA_ALPHA_IDLE,0));
+    nexa_bot_tick(&app,test_now+480);lv_refr_now(NULL);
+    CHECK(!same_alpha(face,&app,NEXA_ALPHA_IDLE,0));
+    nexa_bot_tick(&app,test_now+4000);lv_refr_now(NULL);
+    CHECK(same_alpha(face,&app,NEXA_ALPHA_IDLE,0));
+    CHECK(find_btn_with_label(app.content_area,"Test API"));
+    puts("[PASS] Pixel reply: open, close, open, idle; answer remains visible");
     tap(mouse,226,287);CHECK(capturing);
     nexa_ui_toggle_screen_off(&app); CHECK(!capturing && sends==1);
     CHECK(app.wake_guard.asleep);
@@ -359,7 +430,22 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     lv_refr_now(NULL);
     tap(mouse, 300, 180);
     CHECK(app.current_screen == NEXA_SCREEN_MAP);
+    nexa_hal_t initial=*hal;
+    hal->sd_is_mounted=tile_sd;hal->sd_file_exists=tile_exists;hal->sd_read_file_chunk=tile_read;
+    nexa_ui_navigate(&app,NEXA_SCREEN_MAP);lv_refr_now(NULL);
+    tap(mouse,190,24);CHECK(find_btn_with_label(app.content_area,"OSM z13"));
+    tap(mouse,449,160);CHECK(find_btn_with_label(app.content_area,"OSM z14"));
+    tap(mouse,449,160);CHECK(find_btn_with_label(app.content_area,"OSM z14 MAX"));
+    tap(mouse,118,130);CHECK(find_btn_with_label(app.content_area,"OSM z14"));
+    CHECK(g_fb[167*480+240]==lv_color_to_u16(lv_color_white()));
+    tap(mouse,450,24);CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+    tap(mouse,90,24);CHECK(find_btn_with_label(app.content_area,"OSM SD"));
+    *hal=initial;nexa_ui_navigate(&app,NEXA_SCREEN_MAP);lv_refr_now(NULL);
+    puts("[PASS] Map: pin tip, native SD zoom cap, tap to center, portrait OSM switch");
     CHECK(save_view(dir, "map") == 0);
+    tap(mouse,100,159);
+    CHECK(g_fb[167*480+240]==lv_color_to_u16(lv_color_white()));
+    tap(mouse,390,25);
     tap(mouse, 233, 104);
     CHECK(find_btn_with_label(app.content_area, "Ha Noi   21.025 N   105.841 E"));
     tap(mouse, 390, 25);
@@ -370,6 +456,7 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     tap(mouse, 110, 74);
     CHECK(find_btn_with_label(app.content_area, "Offline 4x"));
     CHECK(save_view(dir, "map_detail") == 0);
+    CHECK(g_fb[167*480+240]==lv_color_to_u16(lv_color_white()));
     tap(mouse, 449, 160);
     CHECK(find_btn_with_label(app.content_area, "Offline 8x"));
     static uint16_t before[480*320];

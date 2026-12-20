@@ -293,8 +293,16 @@ void nexa_screen_launcher_build(nexa_ui_app_t *app) {
     /* Right Scrollable 3x3 App Grid: x=142, y=8, w=332, h=268 */
     lv_obj_t *grid = lv_obj_create(root);
     lv_obj_remove_style_all(grid);
-    lv_obj_set_pos(grid, 142, 8);
-    lv_obj_set_size(grid, 332, 268);
+    if (app->portrait) {
+        lv_obj_set_size(alpha_card,304,140);
+        lv_obj_align(ctx->alpha,LV_ALIGN_LEFT_MID,0,4);
+        lv_obj_align(ctx->lbl_caption,LV_ALIGN_TOP_LEFT,64,38);
+        lv_obj_align(ctx->lbl_sub,LV_ALIGN_TOP_LEFT,64,81);
+        lv_obj_align(view,LV_ALIGN_TOP_RIGHT,0,26);
+        lv_obj_align(info_box,LV_ALIGN_TOP_RIGHT,0,70);
+    }
+    lv_obj_set_pos(grid,app->portrait?6:142,app->portrait?158:8);
+    lv_obj_set_size(grid,app->portrait?308:332,app->portrait?278:268);
     lv_obj_set_scroll_dir(grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
@@ -304,7 +312,7 @@ void nexa_screen_launcher_build(nexa_ui_app_t *app) {
 
     for (int i = 0; i < LAUNCHER_APP_COUNT; i++) {
         lv_obj_t *tile = lv_button_create(grid);
-        lv_obj_set_size(tile, 102, 84);
+        lv_obj_set_size(tile,app->portrait?96:102,84);
         nexa_theme_apply_btn(tile, pal, pal->surface, pal->text);
         lv_obj_set_style_radius(tile, 10, 0);
         lv_obj_set_style_border_color(tile, pal->border, 0);

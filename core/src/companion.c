@@ -62,6 +62,7 @@ const char *nexa_companion_caption(nexa_alpha_state_t state) {
         case NEXA_ALPHA_SCANNING:  return "Alpha - Scanning";
         case NEXA_ALPHA_WARNING:   return "Alpha - Check alert";
         case NEXA_ALPHA_SLEEP:     return "Alpha - Sleeping";
+        case NEXA_ALPHA_SPEAKING:  return "Alpha - Replying";
         default:                   return "Alpha";
     }
 }

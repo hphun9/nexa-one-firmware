@@ -50,7 +50,8 @@ typedef struct {
 
     /* MicroSD OSM street tile mode */
     bool has_osm_sd;
-    bool osm_mode;
+    bool osm_mode, zoom_limit;
+    lv_obj_t *title;
     uint8_t osm_zoom;
     double osm_lat;
     double osm_lon;
@@ -107,9 +108,26 @@ static void draw_dot(map_ctx_t *ctx, int px, int py, int r, uint16_t fill, uint1
     }
 }
 
+/* The tip, not the centre of the head, is the selected coordinate. */
+static void pin(map_ctx_t *ctx, int x, int y) {
+    const uint16_t red=lv_color_to_u16(lv_color_hex(0xEF3949));
+    const uint16_t edge=lv_color_to_u16(lv_color_white());
+    for (int j=0;j<17;j++) {
+        int half=(j*9+8)/17;
+        for (int i=-half;i<=half;i++) {
+            int px=x+i,py=y-j;
+            if (px>=0 && px<ctx->view.width && py>=0 && py<ctx->view.height)
+                ctx->pixels[py*ctx->view.width+px]=abs(i)==half ? edge : red;
+        }
+    }
+    draw_dot(ctx,x,y-17,11,red,edge);
+    draw_dot(ctx,x,y-17,4,edge,edge);
+}
+
 static void marker(map_ctx_t *ctx, nexa_pixel_t p, bool selected) {
-    int r = selected ? 5 : 3;
-    uint16_t fill = lv_color_to_u16(selected ? ctx->pal->warn : ctx->pal->text);
+    if (selected) return; /* drawn last as a pin */
+    int r = 3;
+    uint16_t fill = lv_color_to_u16(ctx->pal->text);
     uint16_t rim = lv_color_to_u16(ctx->pal->bg);
     draw_dot(ctx, p.x, p.y, r, fill, rim);
 }
@@ -214,6 +232,9 @@ static void draw_place(map_ctx_t *ctx, const nexa_place_t *place) {
         if (side == 0) box.x1 = p.x-4;
         else box.x2 = p.x+4;
         if (!fits(ctx, box)) continue;
+        if (!selected && (ctx->selected || ctx->show_center) &&
+            box.x1 < ctx->view.width/2+13 && box.x2 > ctx->view.width/2-13 &&
+            box.y1 < ctx->view.height/2 && box.y2 > ctx->view.height/2-30) continue;
         lv_obj_t *lbl = ctx->labels[ctx->used];
         ctx->bounds[ctx->used] = box;
         ctx->shown[ctx->used++] = place;
@@ -227,6 +248,24 @@ static void draw_place(map_ctx_t *ctx, const nexa_place_t *place) {
     if (selected) marker(ctx, p, true);
 }
 
+/* Zoom only to actual tiles at the focus. Adjacent gaps may use a parent. */
+static bool native_center(map_ctx_t *ctx, int z) {
+    int32_t x=0,y=0;
+    nexa_osm_latlon_to_world_px(ctx->osm_lat,ctx->osm_lon,(uint8_t)z,&x,&y);
+    return fetch_osm_tile(ctx,(uint8_t)z,x>>8,y>>8)!=NULL;
+}
+static void snap_native(map_ctx_t *ctx) {
+    ctx->zoom_limit=false;
+    for (int z=ctx->osm_zoom;z>=NEXA_OSM_MIN_ZOOM;--z)
+        if (native_center(ctx,z)) { ctx->osm_zoom=(uint8_t)z; return; }
+    for (int z=ctx->osm_zoom+1;z<=NEXA_OSM_MAX_ZOOM;++z)
+        if (native_center(ctx,z)) { ctx->osm_zoom=(uint8_t)z; return; }
+}
+static uint16_t interpolate(uint16_t a,uint16_t b,unsigned f,unsigned n) {
+    unsigned rb=((a&0xf81fu)*(n-f)+(b&0xf81fu)*f)/n;
+    unsigned g=((a&0x07e0u)*(n-f)+(b&0x07e0u)*f)/n;
+    return (uint16_t)((rb&0xf81fu)|(g&0x07e0u));
+}
 static void render_osm_pixels(map_ctx_t *ctx) {
     int w = ctx->view.width;
     int h = ctx->view.height;
@@ -254,8 +293,8 @@ static void render_osm_pixels(map_ctx_t *ctx) {
 
     for (int32_t ty = ty0; ty <= ty1; ty++) {
         for (int32_t tx = tx0; tx <= tx1; tx++) {
-            int32_t tile_wx = tx << 8;
-            int32_t tile_wy = ty << 8;
+            int32_t tile_wx = tx * 256;
+            int32_t tile_wy = ty * 256;
             int sx0 = tile_wx - wx0;
             int sy0 = tile_wy - wy0;
 
@@ -287,7 +326,11 @@ static void render_osm_pixels(map_ctx_t *ctx) {
                         const uint16_t *prow = &pt->px[py * 256];
                         uint16_t *dst = &ctx->pixels[dy * w];
                         for (int dx = rx0; dx < rx1; dx++) {
-                            dst[dx] = prow[sub_x + ((dx - sx0) >> shift)];
+                            int px=sub_x+((dx-sx0)>>shift), nx=px<255?px+1:px;
+                            const uint16_t *next=py<255?prow+256:prow;
+                            unsigned f=(dx-sx0)&sub_mask,n=1U<<shift;
+                            dst[dx]=interpolate(interpolate(prow[px],prow[nx],f,n),
+                                interpolate(next[px],next[nx],f,n),(dy-sy0)&sub_mask,n);
                         }
                     }
                     break;
@@ -305,7 +348,7 @@ static void redraw(map_ctx_t *ctx) {
     if (ctx->osm_mode) {
         for (int i = 0; i < MAX_LABELS; ++i) lv_obj_add_flag(ctx->labels[i], LV_OBJ_FLAG_HIDDEN);
         render_osm_pixels(ctx);
-        snprintf(text, sizeof(text), "OSM z%u", (unsigned)ctx->osm_zoom);
+        snprintf(text, sizeof(text), "OSM z%u%s", (unsigned)ctx->osm_zoom,ctx->zoom_limit?" MAX":"");
         lv_label_set_text(ctx->zoom, text);
         if (ctx->lbl_osm) lv_label_set_text(ctx->lbl_osm, "Vector");
     } else {
@@ -351,19 +394,15 @@ static void redraw(map_ctx_t *ctx) {
             nexa_pixel_t gp = nexa_map_project(v, (nexa_geo_t){(int32_t)llround(tlat * 1000.0), (int32_t)llround(tlon * 1000.0)});
             px = gp.x; py = gp.y;
         }
-        if (ctx->has_target || ctx->osm_mode) {
-            draw_dot(ctx, px, py, 6, lv_color_to_u16(pal->warn), lv_color_to_u16(pal->bg));
+        if (ctx->has_target || ctx->selected) {
+            pin(ctx,px,py);
         }
     }
 
     bool detail = ctx->selected || ctx->show_center || ctx->has_target || ctx->osm_mode;
     if (detail) {
         if (!ctx->selected && !ctx->has_target && (ctx->show_center || ctx->osm_mode)) {
-            int center = v->width * (v->height / 2) + v->width / 2;
-            for (int i = -6; i <= 6; ++i) {
-                ctx->pixels[center + i] = lv_color_to_u16(pal->warn);
-                ctx->pixels[center + i * v->width] = lv_color_to_u16(pal->warn);
-            }
+            pin(ctx,v->width/2,v->height/2);
         }
         if (tname && !ctx->osm_mode && ctx->selected && !ctx->has_target) {
             nexa_geo_t c = ctx->selected->point;
@@ -454,6 +493,15 @@ static void on_map_touch(lv_event_t *e) {
             nexa_map_pan(&ctx->view, dx, dy);
         }
         redraw(ctx);
+    } else if (code == LV_EVENT_RELEASED && ctx->osm_mode) {
+        if (!ctx->dragged && pt.x>=0 && pt.x<ctx->view.width && pt.y>=0 && pt.y<ctx->view.height) {
+            int32_t x=0,y=0;
+            nexa_osm_latlon_to_world_px(ctx->osm_lat,ctx->osm_lon,ctx->osm_zoom,&x,&y);
+            nexa_osm_world_px_to_latlon(x+pt.x-ctx->view.width/2,y+pt.y-ctx->view.height/2,
+                                      ctx->osm_zoom,&ctx->osm_lat,&ctx->osm_lon);
+            ctx->selected=NULL;ctx->has_target=false;
+        }
+        snap_native(ctx);redraw(ctx);
     } else if (code == LV_EVENT_RELEASED && !ctx->dragged && !ctx->osm_mode) {
         for (int i = 0; i < ctx->used; ++i) {
             lv_area_t b = ctx->bounds[i];
@@ -462,9 +510,15 @@ static void on_map_touch(lv_event_t *e) {
                 ctx->has_target = false;
                 nexa_map_focus(&ctx->view, ctx->selected->point);
                 redraw(ctx);
-                break;
+                return;
             }
         }
+        if(pt.x<0 || pt.x>=ctx->view.width || pt.y<0 || pt.y>=ctx->view.height) return;
+        ctx->selected=NULL;
+        ctx->has_target=false;
+        ctx->show_center=true;
+        nexa_map_pan(&ctx->view,ctx->view.width/2-pt.x,ctx->view.height/2-pt.y);
+        redraw(ctx);
     }
 }
 
@@ -473,11 +527,11 @@ static void on_zoom(lv_event_t *e) {
     map_ctx_t *ctx = app->screen_ctx;
     bool zin = (lv_event_get_target(e) == ctx->zoom_in);
     if (ctx->osm_mode) {
-        if (zin && ctx->osm_zoom < NEXA_OSM_MAX_ZOOM) {
-            ctx->osm_zoom++;
-        } else if (!zin && ctx->osm_zoom > NEXA_OSM_MIN_ZOOM) {
-            ctx->osm_zoom--;
-        } else if (!zin) {
+        int step=zin?1:-1,z=ctx->osm_zoom+step;
+        while (z>=NEXA_OSM_MIN_ZOOM && z<=NEXA_OSM_MAX_ZOOM && !native_center(ctx,z)) z+=step;
+        ctx->zoom_limit=z>NEXA_OSM_MAX_ZOOM;
+        if (z>=NEXA_OSM_MIN_ZOOM && !ctx->zoom_limit) ctx->osm_zoom=(uint8_t)z;
+        else if (!zin) {
             ctx->osm_mode = false;
             nexa_map_focus(&ctx->view, (nexa_geo_t){
                 (int32_t)llround(ctx->osm_lat * 1000.0),
@@ -489,6 +543,7 @@ static void on_zoom(lv_event_t *e) {
             ctx->osm_zoom = 11;
             ctx->osm_lat = (double)ctx->view.center.lat / 1000.0;
             ctx->osm_lon = (double)ctx->view.center.lon / 1000.0;
+            snap_native(ctx);
         } else {
             nexa_map_zoom(&ctx->view, zin ? 1 : -1);
             if (!ctx->view.zoom) {
@@ -531,6 +586,7 @@ static void on_toggle_osm(lv_event_t *e) {
             ctx->osm_lon = 106.6980;
             ctx->osm_zoom = 13;
         }
+        snap_native(ctx);
     }
     redraw(ctx);
 }
@@ -544,6 +600,13 @@ static void layout(nexa_ui_app_t *app) {
     if (ctx->hint) {
         if (w < h || ctx->has_osm_sd) lv_obj_add_flag(ctx->hint, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_remove_flag(ctx->hint, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (ctx->btn_osm) {
+        lv_obj_set_pos(ctx->btn_osm,w<h?55:160,4);
+        lv_obj_set_height(ctx->btn_osm,w<h?24:40);
+        lv_obj_set_pos(ctx->zoom,56,w<h?29:25);
+        if(w<h) lv_obj_add_flag(ctx->title,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(ctx->title,LV_OBJ_FLAG_HIDDEN);
     }
     ctx->view.width = w;
     ctx->view.height = h - HEADER;
@@ -578,6 +641,7 @@ static void on_pick(lv_event_t *e) {
             ctx->osm_lat = (double)ctx->selected->point.lat / 1000.0;
             ctx->osm_lon = (double)ctx->selected->point.lon / 1000.0;
             ctx->osm_zoom = 12;
+            snap_native(ctx);
         } else {
             nexa_map_focus(&ctx->view, ctx->selected->point);
         }
@@ -641,6 +705,7 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
     }
     app->screen_ctx = ctx;
     ctx->app = app;
+    ctx->turns=app->portrait?1U:0U;
     ctx->pal = pal;
     ctx->has_osm_sd = probe_osm_sd(app);
     nexa_map_fit(&ctx->view);
@@ -656,6 +721,7 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
             ctx->osm_lat = ctx->target_lat;
             ctx->osm_lon = ctx->target_lon;
             ctx->osm_zoom = 13;
+            snap_native(ctx);
         } else {
             nexa_map_focus(&ctx->view, (nexa_geo_t){
                 (int32_t)llround(ctx->target_lat * 1000.0),
@@ -663,7 +729,7 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
         }
     }
 
-    lv_obj_t *title = label(root, "Vietnam", 56, 5, pal->text);
+    lv_obj_t *title = ctx->title = label(root, "Vietnam", 56, 5, pal->text);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_16, 0);
     ctx->zoom = label(root, "", 56, 25, pal->accent);
     ctx->hint = label(root, "Drag or tap a place", 155, 16, pal->text_muted);

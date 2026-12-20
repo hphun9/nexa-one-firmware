@@ -85,6 +85,7 @@ typedef struct {
     lv_obj_t *sleep_overlay;
     bool touch_down, wait_touch_up;
     uint32_t mirror_session;
+    bool portrait, pocket_portrait;
     uint64_t tap_start, tap_release, tap_until;
     nexa_aod_t idle_mode;
     struct {

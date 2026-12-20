@@ -6,9 +6,8 @@
 typedef enum { TALK, LEARN, CONFIG, INPUT } page_t;
 typedef struct {
     page_t page;
-    enum { CALM, DELIGHT, PUZZLED, REPLY } mood, paint_mood;
-    bool painted;
-    unsigned phase;
+    enum { CALM, DELIGHT, PUZZLED, REPLY } mood;
+    uint64_t face_start;
     bool online, recording, pending, waiting;
     int teach, field;
     unsigned loud, noise;
@@ -146,77 +145,40 @@ static void send_clip(nexa_ui_app_t *a) {
     else { v->waiting=true; answer(v,"Đang chờ câu trả lời..."); }
     clear_clip(a); render(a);
 }
-/* Alpha face: one bounded RGB565 surface, no animation timer after navigation. */
-enum { FACE_W=208, FACE_H=128 };
-static void face_delete(lv_event_t *e) { lv_draw_buf_destroy(lv_event_get_user_data(e)); }
-static void shape(lv_draw_buf_t *b,int x,int y,int w,int h,int r,uint16_t c) {
-    for (int j=0;j<h;j++) {
-        int dy=j<r?r-1-j:j>=h-r?j-h+r:0;
-        int inset=0;
-        while (inset<r && (r-inset)*(r-inset)+dy*dy>r*r) ++inset;
-        if ((unsigned)(j+y)>=FACE_H) continue;
-        uint16_t *row=(uint16_t *)(b->data+(j+y)*b->header.stride);
-        for (int i=inset;i<w-inset;i++) if ((unsigned)(x+i)<FACE_W) row[x+i]=c;
-    }
-}
-static uint16_t rgb(unsigned c) { return lv_color_to_u16(lv_color_hex(c)); }
+/* Same 16x16 companion as the launcher, drawn at 8 instead of 4 pixels per cell. */
+enum { TALK_SCALE=8 };
 static void face_draw(nexa_ui_app_t *a,uint64_t now) {
     bot_view_t *v=a->screen_ctx;
     if (!v->sprite) return;
-    lv_draw_buf_t *b=lv_canvas_get_draw_buf(v->sprite);
-    if (!b || !b->data) return;
-    bool listen=v->recording, think=v->waiting, sad=v->mood==PUZZLED;
-    bool happy=v->mood==DELIGHT, talk=v->mood==REPLY;
-    unsigned tick=(unsigned)(now/160), blink=tick%23==22;
-    unsigned phase=think||listen||talk ? tick%6 : blink;
-    if (v->painted && v->phase==phase && v->paint_mood==v->mood) return;
-    v->painted=true; v->phase=phase; v->paint_mood=v->mood;
-    const nexa_palette_t *pal=nexa_theme_palette(a->settings.theme);
-    uint16_t ink=rgb(0x061526), shell=rgb(0xDCEFF7), shine=rgb(0xFFFFFF);
-    uint16_t light=sad?rgb(0xFFC267):listen?rgb(0x62F5BD):think?rgb(0xC1A1FF):lv_color_to_u16(pal->accent);
-    shape(b,0,0,208,128,0,lv_color_to_u16(pal->bg));
-    shape(b,101,8,6,18,3,shell); shape(b,96,0,16,16,8,light); shape(b,100,3,5,5,2,shine);
-    shape(b,2,49,204,52,18,rgb(0x58779A));
-    for (int side=0;side<2;side++) {
-        shape(b,5+side*190,60,8,30,4,light);
-        shape(b,7+side*190,65,4,12,2,shine);
+    uint64_t dt=now>=v->face_start?now-v->face_start:0;
+    nexa_alpha_state_t state=NEXA_ALPHA_IDLE;
+    uint32_t frame=(dt%3600>=3400)?5:0;
+    if (v->recording) {
+        state=NEXA_ALPHA_RECORDING;
+        frame=(dt%1200>=1000);
+    } else if (v->waiting) {
+        state=NEXA_ALPHA_SCANNING;
+        frame=(uint32_t)(dt/240);
+    } else if (v->pending) state=NEXA_ALPHA_FOCUS;
+    else if (v->mood==PUZZLED) state=NEXA_ALPHA_WARNING;
+    else if (v->mood==DELIGHT && dt<3200) {
+        state=NEXA_ALPHA_HAPPY;
+        frame=(dt%1000>=800);
+    } else if (v->mood==REPLY && dt<3200) {
+        state=NEXA_ALPHA_SPEAKING;
+        frame=(uint32_t)(dt/200);
     }
-    shape(b,16,24,176,104,38,rgb(0x7895B6)); shape(b,16,19,176,104,38,shell);
-    shape(b,40,21,128,9,4,shine); shape(b,25,28,158,87,32,ink);
-    int step=phase<=3?(int)phase:6-(int)phase;
-    for (int i=0;i<2;i++) {
-        int x=66+i*76+(think ? 5*step-8 : 0), y=66+(think?-8:0)+(sad && i?5:0);
-        if (happy) {
-            for(int z=-13;z<=13;z++) shape(b,x+z-3,y-6+z*z/15,7,8,3,light);
-        } else if (blink && !think && !listen && !talk) shape(b,x-12,y,24,6,3,light);
-        else {
-            int h=listen?35:sad?18:28;
-            shape(b,x-11,y-h/2,22,h,11>h/2?h/2:11,light);
-            shape(b,x-6,y-h/2+3,8,8,4,shine);
-            if (sad) for (int z=-9;z<=9;z++) shape(b,x+z,y-18+(i?z:-z)/3,5,4,2,light);
-        }
-        if (!think && !sad) shape(b,44+104*i,86,16,5,2,rgb(0xFE91A6));
-    }
-    if (listen || think) {
-        for (int i=-2;i<=2;i++) {
-            int h=think?6:6+((i+2+(int)phase)%3)*5;
-            shape(b,101+10*i,90-h/2-(think && i+2==step?5:0),6,h,3,light);
-        }
-    } else if (talk || happy) {
-        int h=happy?16:8+step*4;
-        shape(b,89,84,30,h,h/2,light); shape(b,95,85,18,4,2,shine);
-    } else for (int z=-14;z<=14;z++) shape(b,102+z,91+(sad?1:-1)*z*z/32,5,5,2,light);
-    lv_obj_invalidate(v->sprite);
+    /* Launcher uses a card; here the canvas sits directly on the page. */
+    nexa_palette_t pal=*nexa_theme_palette(a->settings.theme);
+    pal.surface=pal.bg;
+    nexa_avatar_draw(a,v->sprite,state,&pal,frame,TALK_SCALE);
 }
 static void face_build(nexa_ui_app_t *a) {
     bot_view_t *v=a->screen_ctx;
-    lv_draw_buf_t *b=lv_draw_buf_create(FACE_W,FACE_H,LV_COLOR_FORMAT_RGB565,0);
-    if (!b) return;
-    v->sprite=lv_canvas_create(a->content_area);
-    lv_canvas_set_draw_buf(v->sprite,b);
-    lv_obj_add_event_cb(v->sprite,face_delete,LV_EVENT_DELETE,b);
-    lv_obj_set_pos(v->sprite,136,6); lv_obj_set_size(v->sprite,FACE_W,FACE_H);
-    v->painted=false; face_draw(a,a->hal->monotonic_ms(a->hal->ctx));
+    v->sprite=nexa_alpha_create(a->content_area,TALK_SCALE);
+    lv_obj_set_pos(v->sprite,(lv_display_get_horizontal_resolution(NULL)-16*TALK_SCALE)/2,a->portrait?32:6);
+    v->face_start=a->hal->monotonic_ms(a->hal->ctx);
+    face_draw(a,v->face_start);
 }
 /* Called only with the LVGL lock. No readback of config over USB. */
 static bot_view_t *active_voice(nexa_ui_app_t *a) {
@@ -382,32 +344,33 @@ static void render(nexa_ui_app_t *a) {
     lv_obj_clean(root);
     v->sprite=v->reply_box=v->input=v->kb=v->text=NULL;
     const nexa_palette_t *p=nexa_theme_palette(a->settings.theme);
+    bool tall=a->portrait;
     if (v->page==TALK) {
         bool free_now=!v->recording && !v->pending && !v->waiting;
         if (free_now) {
-            button(a,MODE,v->online?"Wi-Fi":"Local",12,8,120,true);
-            button(a,API,"API",348,8,120,false);
+            button(a,MODE,v->online?"Wi-Fi":"Local",12,8,tall?78:120,true);
+            button(a,API,"API",tall?230:348,8,tall?78:120,false);
         }
         face_build(a);
-        v->caption=label(a,root,v->recording?"Đang nghe":v->waiting?"Đang nghĩ":v->pending?"Đã thu":v->online?"Qua API":"Trên mạch",5,69,126);
+        v->caption=label(a,root,v->recording?"Đang nghe":v->waiting?"Đang nghĩ":v->pending?"Đã thu":v->online?"Qua API":"Trên mạch",tall?97:5,tall?158:69,126);
         lv_obj_set_style_text_color(v->caption,p->text_muted,0);
         lv_obj_set_style_text_font(v->caption,&nexa_vi_14,0);
         v->reply_box=lv_obj_create(root); lv_obj_remove_style_all(v->reply_box);
-        lv_obj_set_pos(v->reply_box,12,142); lv_obj_set_size(v->reply_box,456,78);
+        lv_obj_set_pos(v->reply_box,12,tall?186:142); lv_obj_set_size(v->reply_box,tall?296:456,tall?168:78);
         lv_obj_set_style_radius(v->reply_box,16,0);
         lv_obj_set_style_bg_color(v->reply_box,p->surface,0);
         lv_obj_set_style_bg_opa(v->reply_box,LV_OPA_COVER,0);
         lv_obj_set_scroll_dir(v->reply_box,LV_DIR_VER);
-        v->text=label(a,v->reply_box,v->answer,9,8,438);
-        if (free_now) button(a,TRAIN,"Học mẫu",12,230,140,false);
-        if (!free_now && !v->waiting) button(a,CANCEL,"Hủy",12,230,140,false);
-        if (!v->waiting) button(a,SPEAK,v->recording?"Xong":v->pending?"Gửi":"Nói",164,230,152,true);
-        if (v->pending) label(a,root,"Qua API",322,244,145);
-        else if (!v->recording && !v->waiting) label(a,root,v->online?"Tối đa 9s":"Tối đa 4s",322,244,145);
+        v->text=label(a,v->reply_box,v->answer,9,8,tall?278:438);
+        if (free_now) button(a,TRAIN,"Học mẫu",12,tall?388:230,140,false);
+        if (!free_now && !v->waiting) button(a,CANCEL,"Hủy",12,tall?388:230,140,false);
+        if (!v->waiting) button(a,SPEAK,v->recording?"Xong":v->pending?"Gửi":"Nói",164,tall?388:230,tall?144:152,true);
+        if (v->pending) label(a,root,"Qua API",tall?88:322,tall?361:244,145);
+        else if (!v->recording && !v->waiting) label(a,root,v->online?"Tối đa 9s":"Tối đa 4s",tall?88:322,tall?361:244,145);
     } else if (v->page==INPUT) {
         label(a,root,fields[v->field],6,15,115);
         v->input=lv_textarea_create(root);
-        lv_textarea_set_one_line(v->input,true); lv_obj_set_pos(v->input,126,3); lv_obj_set_size(v->input,345,46);
+        lv_textarea_set_one_line(v->input,true); lv_obj_set_pos(v->input,126,3); lv_obj_set_size(v->input,tall?184:345,46);
         lv_textarea_set_max_length(v->input,v->field==0?191:v->field==1?95:319);
         lv_textarea_set_accepted_chars(v->input,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:/-_+@=~");
         if (v->field==2) {
@@ -415,31 +378,31 @@ static void render(nexa_ui_app_t *a) {
             lv_textarea_set_password_show_time(v->input,0);
         } else lv_textarea_set_text(v->input,v->field?v->edit.model:v->edit.url[0]?v->edit.url:"https://");
         v->kb=lv_keyboard_create(root);
-        lv_obj_set_size(v->kb,480,228); lv_obj_align(v->kb,LV_ALIGN_BOTTOM_MID,0,0);
+        lv_obj_set_size(v->kb,tall?320:480,tall?286:228); lv_obj_align(v->kb,LV_ALIGN_BOTTOM_MID,0,0);
         lv_keyboard_set_textarea(v->kb,v->input);
         lv_obj_add_event_cb(v->kb,keyboard,LV_EVENT_READY,a);
         lv_obj_add_event_cb(v->kb,keyboard,LV_EVENT_CANCEL,a);
     } else {
-        v->text=label(a,root,v->answer,10,6,460);
+        v->text=label(a,root,v->answer,10,6,tall?300:460);
         for (int i=0;i<3;i++) {
             if (v->page==LEARN) {
-                button(a,TEACH+i,phrase[i],12,56+i*55,310,true);
-                label(a,root,v->refs[i].duration?"Đã học":"Chưa học",328,69+i*55,140);
+                button(a,TEACH+i,phrase[i],12,(tall?90:56)+i*55,tall?194:310,true);
+                label(a,root,v->refs[i].duration?"Đã học":"Chưa học",tall?209:328,(tall?103:69)+i*55,tall?109:140);
             } else {
-                button(a,EDIT+i,fields[i],12,56+i*55,136,false);
+                button(a,EDIT+i,fields[i],12,(tall?90:56)+i*55,tall?110:136,false);
                 const char *s=i==0?v->edit.url:i==1?v->edit.model:v->edit.key[0]?"********":"";
-                lv_obj_t *l=label(a,root,*s?s:"Chạm để nhập",154,68+i*55,i==2?178:308);
+                lv_obj_t *l=label(a,root,*s?s:"Chạm để nhập",tall?128:154,(tall?102:68)+i*55,tall?182:(i==2?178:308));
                 lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
                 lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_LEFT,0);
             }
         }
         if (v->page==CONFIG) {
-            button(a,ARM,v->armed_until?"Hủy USB":"Nhận USB",336,166,136,true);
-            button(a,REMOVE,"Xóa API",8,230,106,false);
-            button(a,TEMP,"Dùng tạm",121,230,121,true);
-            button(a,SAVE,"Lưu",248,230,96,false);
-        } else button(a,CLEAR,"Xóa mẫu",12,230,138,false);
-        button(a,BACK,"Quay lại",350,230,122,false);
+            button(a,ARM,v->armed_until?"Hủy USB":"Nhận USB",tall?12:336,tall?259:166,136,true);
+            button(a,REMOVE,"Xóa API",8,tall?324:230,106,false);
+            button(a,TEMP,"Dùng tạm",121,tall?324:230,tall?100:121,true);
+            button(a,SAVE,"Lưu",tall?228:248,tall?324:230,tall?84:96,false);
+        } else button(a,CLEAR,"Xóa mẫu",12,tall?386:230,138,false);
+        button(a,BACK,"Quay lại",tall?186:350,tall?386:230,122,false);
     }
 }
 void nexa_bot_cancel(nexa_ui_app_t *a,bool leaving) {

@@ -51,6 +51,26 @@ static const char *ALPHA_IDLE_B[16] = {
     "................"
 };
 
+/* Same chassis and eyes as idle. Only the two mouth rows open. */
+static const char *ALPHA_REPLY[16] = {
+    ".......AA.......",
+    ".......BB.......",
+    "....BBBBBBBB....",
+    "...BSSSSSSSSB...",
+    "..BSVVVVVVVVSB..",
+    "..BSVAAVVAAVSB..",
+    "..BSVAAVVAAVSB..",
+    "..BSVVWAAWVVSB..",
+    "..BSVVVWWVVVSB..",
+    "...BSSSSSSSSB...",
+    "....BBBBBBBB....",
+    "...BSSSSSSSSB...",
+    "..BSSSAASSSSSB..",
+    "..B.BSSSSSSB.B..",
+    "....BBB..BBB....",
+    "................"
+};
+
 static const char *ALPHA_HAPPY[16] = {
     ".M.....AA.....M.",
     ".......BB.......",
@@ -254,6 +274,9 @@ void nexa_alpha_draw(lv_obj_t *canvas, nexa_alpha_state_t state,
         case NEXA_ALPHA_HAPPY:
         case NEXA_ALPHA_DONE:
             sprite = ((anim_frame % 2) == 0) ? ALPHA_HAPPY : ALPHA_IDLE_A;
+            break;
+        case NEXA_ALPHA_SPEAKING:
+            sprite = (anim_frame & 1U) ? ALPHA_IDLE_A : ALPHA_REPLY;
             break;
         case NEXA_ALPHA_FOCUS:
             sprite = ALPHA_FOCUS;

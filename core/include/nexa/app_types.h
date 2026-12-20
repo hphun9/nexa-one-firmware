@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define NEXA_FW_VERSION "0.9.4-alpha"
+#define NEXA_FW_VERSION "0.9.7-touch"
 #define NEXA_PRODUCT_NAME "NEXA ONE"
 #define NEXA_EDITION_NAME "Standard"
 
@@ -62,7 +62,8 @@ typedef enum {
     NEXA_ALPHA_RECORDING,
     NEXA_ALPHA_SCANNING,
     NEXA_ALPHA_WARNING,
-    NEXA_ALPHA_SLEEP
+    NEXA_ALPHA_SLEEP,
+    NEXA_ALPHA_SPEAKING
 } nexa_alpha_state_t;
 
 typedef enum {
