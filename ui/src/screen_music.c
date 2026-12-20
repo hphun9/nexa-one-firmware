@@ -189,7 +189,7 @@ void nexa_screen_music_build(nexa_ui_app_t *app) {
     /* Left Playlist */
     lv_obj_t *left = lv_obj_create(root);
     lv_obj_set_pos(left, 8, 8);
-    lv_obj_set_size(left, 232, 268);
+    lv_obj_set_size(left, app->portrait ? 304 : 232, app->portrait ? 158 : 268);
     nexa_theme_apply_card(left, pal, false);
     lv_obj_remove_flag(left, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -212,14 +212,14 @@ void nexa_screen_music_build(nexa_ui_app_t *app) {
     ctx->list = lv_obj_create(left);
     lv_obj_remove_style_all(ctx->list);
     lv_obj_set_pos(ctx->list, 0, 30);
-    lv_obj_set_size(ctx->list, 214, 216);
+    lv_obj_set_size(ctx->list, app->portrait ? 282 : 214, app->portrait ? 102 : 216);
     lv_obj_set_flex_flow(ctx->list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ctx->list, 4, 0);
 
     /* Right Player Deck */
     lv_obj_t *right = lv_obj_create(root);
-    lv_obj_set_pos(right, 248, 8);
-    lv_obj_set_size(right, 224, 268);
+    lv_obj_set_pos(right, app->portrait ? 8 : 248, app->portrait ? 174 : 8);
+    lv_obj_set_size(right, app->portrait ? 304 : 224, app->portrait ? 260 : 268);
     nexa_theme_apply_card(right, pal, true);
     lv_obj_remove_flag(right, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -229,13 +229,13 @@ void nexa_screen_music_build(nexa_ui_app_t *app) {
 
     ctx->lbl_now = lv_label_create(right);
     lv_obj_set_pos(ctx->lbl_now, 2, 30);
-    lv_obj_set_width(ctx->lbl_now, 200);
+    lv_obj_set_width(ctx->lbl_now, app->portrait ? 280 : 200);
     lv_label_set_long_mode(ctx->lbl_now, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(ctx->lbl_now, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(ctx->lbl_now, pal->text, 0);
 
     lv_obj_t *bprev = lv_button_create(right);
-    lv_obj_set_pos(bprev, 2, 108);
+    lv_obj_set_pos(bprev, app->portrait ? 40 : 2, 108);
     lv_obj_set_size(bprev, 58, 46);
     lv_obj_set_user_data(bprev, (void *)(intptr_t)-1);
     nexa_theme_apply_btn(bprev, pal, pal->surface_alt, pal->text);
@@ -245,7 +245,7 @@ void nexa_screen_music_build(nexa_ui_app_t *app) {
     lv_obj_center(lpv);
 
     lv_obj_t *bplay = lv_button_create(right);
-    lv_obj_set_pos(bplay, 66, 108);
+    lv_obj_set_pos(bplay, app->portrait ? 104 : 66, 108);
     lv_obj_set_size(bplay, 74, 46);
     nexa_theme_apply_btn(bplay, pal, pal->accent, lv_color_hex(0x0B1220));
     lv_obj_add_event_cb(bplay, on_play_stop, LV_EVENT_CLICKED, app);
@@ -254,7 +254,7 @@ void nexa_screen_music_build(nexa_ui_app_t *app) {
     lv_obj_center(ctx->lbl_play);
 
     lv_obj_t *bnxt = lv_button_create(right);
-    lv_obj_set_pos(bnxt, 146, 108);
+    lv_obj_set_pos(bnxt, app->portrait ? 184 : 146, 108);
     lv_obj_set_size(bnxt, 58, 46);
     lv_obj_set_user_data(bnxt, (void *)(intptr_t)1);
     nexa_theme_apply_btn(bnxt, pal, pal->surface_alt, pal->text);
@@ -270,7 +270,7 @@ void nexa_screen_music_build(nexa_ui_app_t *app) {
 
     lv_obj_t *sl = lv_slider_create(right);
     lv_obj_set_pos(sl, 8, 200);
-    lv_obj_set_size(sl, 188, 12);
+    lv_obj_set_size(sl, app->portrait ? 264 : 188, 12);
     lv_slider_set_range(sl, 0, 100);
     lv_slider_set_value(sl, app->settings.volume_pct, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(sl, pal->surface_alt, LV_PART_MAIN);

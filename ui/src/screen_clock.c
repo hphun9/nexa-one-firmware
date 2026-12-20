@@ -244,21 +244,22 @@ void nexa_screen_clock_build(nexa_ui_app_t *app) {
     app->screen_ctx = ctx;
 
     lv_obj_t *root = app->content_area;
+    const bool tall = app->portrait;
     const char *tn[3] = { "Clock", "Alarm", "Stopwatch" };
     for (int i = 0; i < 3; i++) {
-        ctx->tab_btns[i] = make_btn(root, 8 + i * 156, 6, 150, 30, tn[i],
+        ctx->tab_btns[i] = make_btn(root, 8 + i * (tall ? 103 : 156), 6, tall ? 98 : 150, 30, tn[i],
                                     pal, pal->surface_alt, pal->text, on_clk_tab, app, i);
         ctx->panes[i] = lv_obj_create(root);
         lv_obj_remove_style_all(ctx->panes[i]);
         lv_obj_set_pos(ctx->panes[i], 8, 42);
-        lv_obj_set_size(ctx->panes[i], 464, 234);
+        lv_obj_set_size(ctx->panes[i], tall ? 304 : 464, tall ? 396 : 234);
         lv_obj_remove_flag(ctx->panes[i], LV_OBJ_FLAG_SCROLLABLE);
     }
 
     /* Tab 0: Clock */
     lv_obj_t *c0 = lv_obj_create(ctx->panes[0]);
     lv_obj_set_pos(c0, 0, 0);
-    lv_obj_set_size(c0, 464, 150);
+    lv_obj_set_size(c0, tall ? 304 : 464, 150);
     nexa_theme_apply_card(c0, pal, true);
     lv_obj_remove_flag(c0, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -276,16 +277,16 @@ void nexa_screen_clock_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_color(ctx->lbl_tz, pal->accent, 0);
     lv_obj_align(ctx->lbl_tz, LV_ALIGN_BOTTOM_MID, 0, -6);
 
-    make_btn(ctx->panes[0], 0, 160, 68, 48, "TZ -1", pal, pal->surface_alt, pal->text, on_tz_delta, app, -1);
-    make_btn(ctx->panes[0], 74, 160, 68, 48, "TZ +1", pal, pal->surface_alt, pal->text, on_tz_delta, app, 1);
-    make_btn(ctx->panes[0], 148, 160, 96, 48, "+1 Hour", pal, pal->surface_alt, pal->accent, on_adj_time, app, 3600);
-    make_btn(ctx->panes[0], 250, 160, 96, 48, "+1 Min", pal, pal->surface_alt, pal->accent, on_adj_time, app, 60);
-    make_btn(ctx->panes[0], 352, 160, 112, 48, "NTP Sync", pal, pal->accent, lv_color_hex(0x0B1220), on_ntp_sync, app, 0);
+    make_btn(ctx->panes[0], tall ? 0 : 0, tall ? 168 : 160, tall ? 148 : 68, 48, "TZ -1", pal, pal->surface_alt, pal->text, on_tz_delta, app, -1);
+    make_btn(ctx->panes[0], tall ? 156 : 74, tall ? 168 : 160, tall ? 148 : 68, 48, "TZ +1", pal, pal->surface_alt, pal->text, on_tz_delta, app, 1);
+    make_btn(ctx->panes[0], tall ? 0 : 148, tall ? 226 : 160, tall ? 148 : 96, 48, "+1 Hour", pal, pal->surface_alt, pal->accent, on_adj_time, app, 3600);
+    make_btn(ctx->panes[0], tall ? 156 : 250, tall ? 226 : 160, tall ? 148 : 96, 48, "+1 Min", pal, pal->surface_alt, pal->accent, on_adj_time, app, 60);
+    make_btn(ctx->panes[0], tall ? 0 : 352, tall ? 284 : 160, tall ? 304 : 112, 48, "NTP Sync", pal, pal->accent, lv_color_hex(0x0B1220), on_ntp_sync, app, 0);
 
     /* Tab 1: Alarm */
     lv_obj_t *c1 = lv_obj_create(ctx->panes[1]);
     lv_obj_set_pos(c1, 0, 0);
-    lv_obj_set_size(c1, 464, 140);
+    lv_obj_set_size(c1, tall ? 304 : 464, tall ? 170 : 140);
     nexa_theme_apply_card(c1, pal, true);
     lv_obj_remove_flag(c1, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -303,18 +304,18 @@ void nexa_screen_clock_build(nexa_ui_app_t *app) {
     if (app->clock.alarm_enabled) lv_obj_add_state(ctx->sw_alm, LV_STATE_CHECKED);
     lv_obj_add_event_cb(ctx->sw_alm, on_alm_toggle, LV_EVENT_VALUE_CHANGED, app);
 
-    make_btn(c1, 220, 74, 52, 36, "H-", pal, pal->surface_alt, pal->text, on_alm_hr, app, -1);
-    make_btn(c1, 276, 74, 52, 36, "H+", pal, pal->surface_alt, pal->text, on_alm_hr, app, 1);
-    make_btn(c1, 336, 74, 52, 36, "M-", pal, pal->surface_alt, pal->text, on_alm_min, app, -1);
-    make_btn(c1, 392, 74, 52, 36, "M+", pal, pal->surface_alt, pal->text, on_alm_min, app, 1);
+    make_btn(c1, tall ? 4 : 220, tall ? 104 : 74, 52, 36, "H-", pal, pal->surface_alt, pal->text, on_alm_hr, app, -1);
+    make_btn(c1, tall ? 75 : 276, tall ? 104 : 74, 52, 36, "H+", pal, pal->surface_alt, pal->text, on_alm_hr, app, 1);
+    make_btn(c1, tall ? 146 : 336, tall ? 104 : 74, 52, 36, "M-", pal, pal->surface_alt, pal->text, on_alm_min, app, -1);
+    make_btn(c1, tall ? 217 : 392, tall ? 104 : 74, 52, 36, "M+", pal, pal->surface_alt, pal->text, on_alm_min, app, 1);
 
-    make_btn(ctx->panes[1], 0, 152, 146, 52, "Test Beep", pal, pal->surface_alt, pal->accent, on_test_beep, app, 0);
-    make_btn(ctx->panes[1], 158, 152, 148, 52, "Snooze 5m", pal, pal->accent_dim, pal->accent, on_snooze_alm, app, 0);
-    make_btn(ctx->panes[1], 318, 152, 146, 52, "Stop Alarm", pal, pal->danger, lv_color_hex(0xFFFFFF), on_stop_alm, app, 0);
+    make_btn(ctx->panes[1], tall ? 0 : 0, tall ? 180 : 152, tall ? 304 : 146, 52, "Test Beep", pal, pal->surface_alt, pal->accent, on_test_beep, app, 0);
+    make_btn(ctx->panes[1], tall ? 0 : 158, tall ? 244 : 152, tall ? 304 : 148, 52, "Snooze 5m", pal, pal->accent_dim, pal->accent, on_snooze_alm, app, 0);
+    make_btn(ctx->panes[1], tall ? 0 : 318, tall ? 308 : 152, tall ? 304 : 146, 52, "Stop Alarm", pal, pal->danger, lv_color_hex(0xFFFFFF), on_stop_alm, app, 0);
 
     /* Tab 2: Stopwatch */
     lv_obj_t *c2l = lv_obj_create(ctx->panes[2]);
-    lv_obj_set_pos(c2l, 0, 0);
+    lv_obj_set_pos(c2l, tall ? 27 : 0, 0);
     lv_obj_set_size(c2l, 250, 224);
     nexa_theme_apply_card(c2l, pal, true);
     lv_obj_remove_flag(c2l, LV_OBJ_FLAG_SCROLLABLE);
@@ -330,8 +331,8 @@ void nexa_screen_clock_build(nexa_ui_app_t *app) {
     make_btn(c2l, 120, 156, 102, 42, "Reset", pal, pal->surface_alt, pal->text, on_sw_reset, app, 0);
 
     lv_obj_t *c2r = lv_obj_create(ctx->panes[2]);
-    lv_obj_set_pos(c2r, 258, 0);
-    lv_obj_set_size(c2r, 206, 224);
+    lv_obj_set_pos(c2r, tall ? 0 : 258, tall ? 232 : 0);
+    lv_obj_set_size(c2r, tall ? 304 : 206, tall ? 158 : 224);
     nexa_theme_apply_card(c2r, pal, false);
     lv_obj_remove_flag(c2r, LV_OBJ_FLAG_SCROLLABLE);
 

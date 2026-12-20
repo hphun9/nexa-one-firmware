@@ -1,6 +1,6 @@
-# NEXA ONE Standard - ES3C35P 0.9.7-touch
+# NEXA ONE Standard - ES3C35P 0.9.8-portrait
 
-Use the top-left rotate button on Home for portrait Home, Alpha and Map. Wide utilities open in landscape and restore the Home orientation on return. Map keeps its own rotate button. Tap a map point to center the pin; the tip marks the coordinate. On OSM SD the zoom buttons skip missing center tiles and MAX means no finer local image. Edge gaps may use a smoothed parent or a grid; no network fetch.
+Rotate on Home to change the layout of every Standard app and set the next Pocket orientation. Map keeps its own rotate button. Tap a map point to center the pin; the tip marks the coordinate. On OSM SD the zoom buttons skip missing center tiles and MAX means no finer local image. Edge gaps may use a smoothed parent or a grid; no network fetch.
 
 Use the rotate button next to Standard 2s for independent Pocket rotation. Requires the matching touch driver: session bit 30 selects 320x480 RGB565 and touch bounds instead of 480x320. Rotation starts a new session without closing Linux applications.
 
@@ -27,7 +27,7 @@ Open **Map → Places** to browse 75 locations. Tap a label to center the map, d
 
 ![Offline map](docs/screenshots/map.png)
 
-**Settings → Rotate 180 deg** saves a reversed landscape orientation for the whole UI. The circular arrow inside Map cycles through all four directions. Home restores your saved landscape setting. See the [map controls, portrait preview and sources](docs/offline-map.md) and [data license](docs/map-license.txt).
+**Settings → Rotate 180 deg** saves a 180-degree flip for the whole UI. The circular arrow inside Map cycles through all four directions. Home restores the chosen Home orientation. See the [map controls, portrait preview and sources](docs/offline-map.md) and [data license](docs/map-license.txt).
 
 ## Development
 

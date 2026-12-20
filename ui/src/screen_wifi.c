@@ -179,12 +179,12 @@ static void open_join_modal(nexa_ui_app_t *app, bool manual,
         lv_textarea_set_placeholder_text(ctx->ta_pass, "Password (empty if Open)...");
         lv_obj_clear_flag(ctx->ta_ssid, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_pos(ctx->ta_ssid, 8, 4);
-        lv_obj_set_size(ctx->ta_ssid, 372, 36);
+        lv_obj_set_size(ctx->ta_ssid, app->portrait ? 210 : 372, 36);
         lv_obj_set_pos(ctx->ta_pass, 8, 44);
-        lv_obj_set_size(ctx->ta_pass, 372, 36);
-        lv_obj_set_pos(ctx->btn_join_ok, 386, 4);
+        lv_obj_set_size(ctx->ta_pass, app->portrait ? 210 : 372, 36);
+        lv_obj_set_pos(ctx->btn_join_ok, app->portrait ? 226 : 386, 4);
         lv_obj_set_size(ctx->btn_join_ok, 86, 76);
-        lv_obj_set_size(ctx->kb, NEXA_SCREEN_WIDTH, 196);
+        lv_obj_set_size(ctx->kb, lv_pct(100), app->portrait ? 294 : 196);
         lv_obj_align(ctx->kb, LV_ALIGN_BOTTOM_MID, 0, 0);
         lv_keyboard_set_textarea(ctx->kb, ctx->ta_ssid);
     } else {
@@ -193,10 +193,10 @@ static void open_join_modal(nexa_ui_app_t *app, bool manual,
         lv_textarea_set_placeholder_text(ctx->ta_pass, ph);
         lv_obj_add_flag(ctx->ta_ssid, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_pos(ctx->ta_pass, 8, 6);
-        lv_obj_set_size(ctx->ta_pass, 372, 42);
-        lv_obj_set_pos(ctx->btn_join_ok, 386, 6);
+        lv_obj_set_size(ctx->ta_pass, app->portrait ? 210 : 372, 42);
+        lv_obj_set_pos(ctx->btn_join_ok, app->portrait ? 226 : 386, 6);
         lv_obj_set_size(ctx->btn_join_ok, 86, 42);
-        lv_obj_set_size(ctx->kb, NEXA_SCREEN_WIDTH, 228);
+        lv_obj_set_size(ctx->kb, lv_pct(100), app->portrait ? 300 : 228);
         lv_obj_align(ctx->kb, LV_ALIGN_BOTTOM_MID, 0, 0);
         lv_keyboard_set_textarea(ctx->kb, ctx->ta_pass);
     }
@@ -520,7 +520,7 @@ static void rebuild_ap_list(nexa_ui_app_t *app, wifi_ctx_t *ctx, const nexa_pale
         lv_label_set_text(lbl, scanning
             ? "Scanning 2.4 GHz channels 1-13..."
             : "Tap Scan to discover 2.4 GHz networks.\nPhone hotspot not listed? Enable 2.4 GHz / Max Compatibility on phone, or use + Join.");
-        lv_obj_set_width(lbl, 434);
+        lv_obj_set_width(lbl, lv_pct(98));
         lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_color(lbl, pal->text_muted, 0);
@@ -876,7 +876,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     lv_obj_t *root = app->content_area;
 
-    /* Top 4-tab bar + OFF button (480px wide) */
+    const bool tall = app->portrait;
     const char *tab_names[4] = { "Scan", "Analyzer", "Net Diag", "Hotspot" };
     lv_event_cb_t tab_cbs[4] = { on_tab_0, on_tab_1, on_tab_2, on_tab_3 };
     const int tw[4] = { 84, 94, 96, 94 };
@@ -884,18 +884,18 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     for (int i = 0; i < 4; i++) {
         ctx->tab_btns[i] = lv_button_create(root);
         lv_obj_set_pos(ctx->tab_btns[i], tx, 6);
-        lv_obj_set_size(ctx->tab_btns[i], tw[i], 30);
+        lv_obj_set_size(ctx->tab_btns[i], tall ? (i == 3 ? 76 : 52) : tw[i], 30);
         lv_obj_add_event_cb(ctx->tab_btns[i], tab_cbs[i], LV_EVENT_CLICKED, app);
         lv_obj_t *tl = lv_label_create(ctx->tab_btns[i]);
-        lv_label_set_text(tl, tab_names[i]);
+        lv_label_set_text(tl, tall && i == 1 ? "RF" : tall && i == 2 ? "Diag" : tab_names[i]);
         lv_obj_set_style_text_font(tl, &lv_font_montserrat_12, 0);
         lv_obj_center(tl);
-        tx += tw[i] + 5;
+        tx += tall ? 57 : tw[i] + 5;
     }
 
     ctx->btn_radio_off = lv_button_create(root);
-    lv_obj_set_pos(ctx->btn_radio_off, 404, 6);
-    lv_obj_set_size(ctx->btn_radio_off, 68, 30);
+    lv_obj_set_pos(ctx->btn_radio_off, tall ? 261 : 404, 6);
+    lv_obj_set_size(ctx->btn_radio_off, tall ? 51 : 68, 30);
     lv_obj_add_event_cb(ctx->btn_radio_off, on_radio_off, LV_EVENT_CLICKED, app);
     lv_obj_t *loff = lv_label_create(ctx->btn_radio_off);
     lv_label_set_text(loff, "OFF");
@@ -906,12 +906,12 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     ctx->pane_scan = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->pane_scan);
     lv_obj_set_pos(ctx->pane_scan, 8, 42);
-    lv_obj_set_size(ctx->pane_scan, 464, 236);
+    lv_obj_set_size(ctx->pane_scan, tall ? 304 : 464, tall ? 396 : 236);
     lv_obj_remove_flag(ctx->pane_scan, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *sta_bar = lv_obj_create(ctx->pane_scan);
     lv_obj_set_pos(sta_bar, 0, 0);
-    lv_obj_set_size(sta_bar, 464, 40);
+    lv_obj_set_size(sta_bar, tall ? 304 : 464, 40);
     nexa_theme_apply_card(sta_bar, pal, false);
     lv_obj_set_style_pad_all(sta_bar, 4, 0);
     lv_obj_set_flex_flow(sta_bar, LV_FLEX_FLOW_ROW);
@@ -962,7 +962,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     ctx->ap_list = lv_obj_create(ctx->pane_scan);
     lv_obj_set_pos(ctx->ap_list, 0, 44);
-    lv_obj_set_size(ctx->ap_list, 464, 190);
+    lv_obj_set_size(ctx->ap_list, tall ? 304 : 464, tall ? 346 : 190);
     nexa_theme_apply_card(ctx->ap_list, pal, false);
     lv_obj_set_flex_flow(ctx->ap_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ctx->ap_list, 5, 0);
@@ -971,12 +971,12 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     ctx->pane_analyzer = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->pane_analyzer);
     lv_obj_set_pos(ctx->pane_analyzer, 8, 42);
-    lv_obj_set_size(ctx->pane_analyzer, 464, 236);
+    lv_obj_set_size(ctx->pane_analyzer, tall ? 304 : 464, tall ? 396 : 236);
     lv_obj_remove_flag(ctx->pane_analyzer, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *spec_card = lv_obj_create(ctx->pane_analyzer);
     lv_obj_set_pos(spec_card, 0, 0);
-    lv_obj_set_size(spec_card, 464, 162);
+    lv_obj_set_size(spec_card, tall ? 304 : 464, 162);
     nexa_theme_apply_card(spec_card, pal, false);
     lv_obj_remove_flag(spec_card, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -996,7 +996,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(lrs);
 
     for (int i = 0; i < 13; i++) {
-        int col_x = 6 + i * 34;
+        int col_x = tall ? i * 22 : 6 + i * 34;
         ctx->ch_cnt_lbls[i] = lv_label_create(spec_card);
         lv_label_set_text(ctx->ch_cnt_lbls[i], "-");
         lv_obj_set_pos(ctx->ch_cnt_lbls[i], col_x, 26);
@@ -1006,7 +1006,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
         lv_obj_set_style_text_color(ctx->ch_cnt_lbls[i], pal->text_muted, 0);
 
         ctx->ch_bars[i] = lv_bar_create(spec_card);
-        lv_obj_set_pos(ctx->ch_bars[i], col_x + 4, 44);
+        lv_obj_set_pos(ctx->ch_bars[i], col_x + (tall ? 2 : 4), 44);
         lv_obj_set_size(ctx->ch_bars[i], 16, 80);
         lv_bar_set_range(ctx->ch_bars[i], 0, 100);
         lv_obj_set_style_bg_color(ctx->ch_bars[i], pal->surface_alt, LV_PART_MAIN);
@@ -1026,13 +1026,13 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     lv_obj_t *track_card = lv_obj_create(ctx->pane_analyzer);
     lv_obj_set_pos(track_card, 0, 168);
-    lv_obj_set_size(track_card, 464, 66);
+    lv_obj_set_size(track_card, tall ? 304 : 464, 66);
     nexa_theme_apply_card(track_card, pal, true);
     lv_obj_remove_flag(track_card, LV_OBJ_FLAG_SCROLLABLE);
 
     ctx->lbl_track_ssid = lv_label_create(track_card);
     lv_obj_set_pos(ctx->lbl_track_ssid, 2, 0);
-    lv_obj_set_width(ctx->lbl_track_ssid, 280);
+    lv_obj_set_width(ctx->lbl_track_ssid, tall ? 163 : 280);
     lv_label_set_long_mode(ctx->lbl_track_ssid, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(ctx->lbl_track_ssid, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(ctx->lbl_track_ssid, pal->text, 0);
@@ -1044,7 +1044,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     ctx->bar_track_rssi = lv_bar_create(track_card);
     lv_obj_set_pos(ctx->bar_track_rssi, 2, 28);
-    lv_obj_set_size(ctx->bar_track_rssi, 442, 14);
+    lv_obj_set_size(ctx->bar_track_rssi, tall ? 280 : 442, 14);
     lv_bar_set_range(ctx->bar_track_rssi, 0, 100);
     lv_obj_set_style_bg_color(ctx->bar_track_rssi, pal->surface_alt, LV_PART_MAIN);
     lv_obj_set_style_bg_color(ctx->bar_track_rssi, pal->ok, LV_PART_INDICATOR);
@@ -1053,12 +1053,12 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     ctx->pane_diag = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->pane_diag);
     lv_obj_set_pos(ctx->pane_diag, 8, 42);
-    lv_obj_set_size(ctx->pane_diag, 464, 236);
+    lv_obj_set_size(ctx->pane_diag, tall ? 304 : 464, tall ? 396 : 236);
     lv_obj_remove_flag(ctx->pane_diag, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *diag_card = lv_obj_create(ctx->pane_diag);
     lv_obj_set_pos(diag_card, 0, 0);
-    lv_obj_set_size(diag_card, 464, 108);
+    lv_obj_set_size(diag_card, tall ? 304 : 464, tall ? 156 : 108);
     nexa_theme_apply_card(diag_card, pal, false);
     lv_obj_remove_flag(diag_card, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1070,14 +1070,14 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     ctx->lbl_diag_info = lv_label_create(diag_card);
     lv_obj_set_pos(ctx->lbl_diag_info, 2, 18);
-    lv_obj_set_width(ctx->lbl_diag_info, 444);
+    lv_obj_set_width(ctx->lbl_diag_info, tall ? 280 : 444);
     lv_label_set_long_mode(ctx->lbl_diag_info, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(ctx->lbl_diag_info, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_diag_info, pal->text, 0);
 
     lv_obj_t *ping_card = lv_obj_create(ctx->pane_diag);
-    lv_obj_set_pos(ping_card, 0, 112);
-    lv_obj_set_size(ping_card, 464, 122);
+    lv_obj_set_pos(ping_card, 0, tall ? 164 : 112);
+    lv_obj_set_size(ping_card, tall ? 304 : 464, tall ? 224 : 122);
     nexa_theme_apply_card(ping_card, pal, true);
     lv_obj_remove_flag(ping_card, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1105,7 +1105,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     const char *plbls[4] = { ":80", ":443", "MQTT", "HA" };
     for (int i = 0; i < 4; i++) {
         lv_obj_t *bp = lv_button_create(ping_card);
-        lv_obj_set_pos(bp, 252 + i * 48, 0);
+        lv_obj_set_pos(bp, (tall ? 2 : 252) + i * 48, tall ? 40 : 0);
         lv_obj_set_size(bp, 44, 30);
         lv_obj_set_user_data(bp, (void *)(uintptr_t)ports[i]);
         nexa_theme_apply_btn(bp, pal, pal->surface_alt, pal->accent);
@@ -1117,15 +1117,15 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     }
 
     ctx->lbl_ping_res = lv_label_create(ping_card);
-    lv_obj_set_pos(ctx->lbl_ping_res, 2, 36);
-    lv_obj_set_width(ctx->lbl_ping_res, 442);
+    lv_obj_set_pos(ctx->lbl_ping_res, 2, tall ? 84 : 36);
+    lv_obj_set_width(ctx->lbl_ping_res, tall ? 280 : 442);
     lv_label_set_long_mode(ctx->lbl_ping_res, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(ctx->lbl_ping_res, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_ping_res, pal->text, 0);
 
     ctx->lbl_port_res = lv_label_create(ping_card);
-    lv_obj_set_pos(ctx->lbl_port_res, 2, 72);
-    lv_obj_set_width(ctx->lbl_port_res, 442);
+    lv_obj_set_pos(ctx->lbl_port_res, 2, tall ? 144 : 72);
+    lv_obj_set_width(ctx->lbl_port_res, tall ? 280 : 442);
     lv_label_set_long_mode(ctx->lbl_port_res, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(ctx->lbl_port_res, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_port_res, pal->accent, 0);
@@ -1134,12 +1134,12 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     ctx->pane_ap = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->pane_ap);
     lv_obj_set_pos(ctx->pane_ap, 8, 42);
-    lv_obj_set_size(ctx->pane_ap, 464, 236);
+    lv_obj_set_size(ctx->pane_ap, tall ? 304 : 464, tall ? 396 : 236);
     lv_obj_remove_flag(ctx->pane_ap, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *ap_info = lv_obj_create(ctx->pane_ap);
     lv_obj_set_pos(ap_info, 0, 0);
-    lv_obj_set_size(ap_info, 254, 234);
+    lv_obj_set_size(ap_info, tall ? 304 : 254, tall ? 210 : 234);
     nexa_theme_apply_card(ap_info, pal, true);
     lv_obj_remove_flag(ap_info, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1176,14 +1176,14 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_color(ctx->lbl_ap_macs, pal->text_muted, 0);
 
     lv_obj_t *ap_ctrl = lv_obj_create(ctx->pane_ap);
-    lv_obj_set_pos(ap_ctrl, 264, 0);
-    lv_obj_set_size(ap_ctrl, 200, 234);
+    lv_obj_set_pos(ap_ctrl, tall ? 0 : 264, tall ? 220 : 0);
+    lv_obj_set_size(ap_ctrl, tall ? 304 : 200, tall ? 170 : 234);
     nexa_theme_apply_card(ap_ctrl, pal, false);
     lv_obj_remove_flag(ap_ctrl, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *btn_chan = lv_button_create(ap_ctrl);
     lv_obj_set_pos(btn_chan, 2, 6);
-    lv_obj_set_size(btn_chan, 178, 42);
+    lv_obj_set_size(btn_chan, tall ? 135 : 178, 42);
     nexa_theme_apply_btn(btn_chan, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_chan, on_ap_cycle_chan, LV_EVENT_CLICKED, app);
     ctx->lbl_ap_chan = lv_label_create(btn_chan);
@@ -1191,8 +1191,8 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(ctx->lbl_ap_chan);
 
     lv_obj_t *btn_sec = lv_button_create(ap_ctrl);
-    lv_obj_set_pos(btn_sec, 2, 58);
-    lv_obj_set_size(btn_sec, 178, 42);
+    lv_obj_set_pos(btn_sec, tall ? 145 : 2, tall ? 6 : 58);
+    lv_obj_set_size(btn_sec, tall ? 135 : 178, 42);
     nexa_theme_apply_btn(btn_sec, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_sec, on_ap_toggle_sec, LV_EVENT_CLICKED, app);
     ctx->lbl_ap_sec = lv_label_create(btn_sec);
@@ -1200,8 +1200,8 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(ctx->lbl_ap_sec);
 
     ctx->btn_ap_toggle = lv_button_create(ap_ctrl);
-    lv_obj_set_pos(ctx->btn_ap_toggle, 2, 126);
-    lv_obj_set_size(ctx->btn_ap_toggle, 178, 82);
+    lv_obj_set_pos(ctx->btn_ap_toggle, 2, tall ? 62 : 126);
+    lv_obj_set_size(ctx->btn_ap_toggle, tall ? 278 : 178, 82);
     lv_obj_add_event_cb(ctx->btn_ap_toggle, on_ap_toggle_start, LV_EVENT_CLICKED, app);
     ctx->lbl_ap_toggle = lv_label_create(ctx->btn_ap_toggle);
     lv_obj_set_style_text_font(ctx->lbl_ap_toggle, &lv_font_montserrat_16, 0);
@@ -1209,14 +1209,14 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     /* ---------------- AP Detail Modal ---------------- */
     ctx->detail_modal = lv_obj_create(root);
-    lv_obj_set_pos(ctx->detail_modal, 34, 24);
-    lv_obj_set_size(ctx->detail_modal, 412, 230);
+    lv_obj_set_pos(ctx->detail_modal, tall ? 8 : 34, 24);
+    lv_obj_set_size(ctx->detail_modal, tall ? 304 : 412, tall ? 304 : 230);
     nexa_theme_apply_card(ctx->detail_modal, pal, true);
     lv_obj_remove_flag(ctx->detail_modal, LV_OBJ_FLAG_SCROLLABLE);
 
     ctx->lbl_det_ssid = lv_label_create(ctx->detail_modal);
     lv_obj_set_pos(ctx->lbl_det_ssid, 4, 2);
-    lv_obj_set_width(ctx->lbl_det_ssid, 346);
+    lv_obj_set_width(ctx->lbl_det_ssid, tall ? 232 : 346);
     lv_label_set_long_mode(ctx->lbl_det_ssid, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(ctx->lbl_det_ssid, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(ctx->lbl_det_ssid, pal->accent, 0);
@@ -1233,14 +1233,14 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     ctx->lbl_det_meta = lv_label_create(ctx->detail_modal);
     lv_obj_set_pos(ctx->lbl_det_meta, 4, 34);
-    lv_obj_set_width(ctx->lbl_det_meta, 388);
+    lv_obj_set_width(ctx->lbl_det_meta, tall ? 274 : 388);
     lv_label_set_long_mode(ctx->lbl_det_meta, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(ctx->lbl_det_meta, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(ctx->lbl_det_meta, pal->text, 0);
 
     ctx->btn_dconn = lv_button_create(ctx->detail_modal);
-    lv_obj_set_pos(ctx->btn_dconn, 4, 118);
-    lv_obj_set_size(ctx->btn_dconn, 188, 42);
+    lv_obj_set_pos(ctx->btn_dconn, 4, tall ? 170 : 118);
+    lv_obj_set_size(ctx->btn_dconn, tall ? 132 : 188, 42);
     nexa_theme_apply_btn(ctx->btn_dconn, pal, pal->accent, lv_color_hex(0x0B1220));
     lv_obj_add_event_cb(ctx->btn_dconn, on_detail_connect, LV_EVENT_CLICKED, app);
     ctx->lbl_dconn = lv_label_create(ctx->btn_dconn);
@@ -1249,8 +1249,8 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(ctx->lbl_dconn);
 
     lv_obj_t *btn_dtrk = lv_button_create(ctx->detail_modal);
-    lv_obj_set_pos(btn_dtrk, 202, 118);
-    lv_obj_set_size(btn_dtrk, 188, 42);
+    lv_obj_set_pos(btn_dtrk, tall ? 144 : 202, tall ? 170 : 118);
+    lv_obj_set_size(btn_dtrk, tall ? 132 : 188, 42);
     nexa_theme_apply_btn(btn_dtrk, pal, pal->accent_dim, pal->accent);
     lv_obj_add_event_cb(btn_dtrk, on_detail_track, LV_EVENT_CLICKED, app);
     lv_obj_t *ldt = lv_label_create(btn_dtrk);
@@ -1259,8 +1259,8 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(ldt);
 
     ctx->btn_dedit = lv_button_create(ctx->detail_modal);
-    lv_obj_set_pos(ctx->btn_dedit, 4, 166);
-    lv_obj_set_size(ctx->btn_dedit, 188, 36);
+    lv_obj_set_pos(ctx->btn_dedit, 4, tall ? 222 : 166);
+    lv_obj_set_size(ctx->btn_dedit, tall ? 132 : 188, 36);
     nexa_theme_apply_btn(ctx->btn_dedit, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(ctx->btn_dedit, on_detail_edit_pass, LV_EVENT_CLICKED, app);
     lv_obj_t *lded = lv_label_create(ctx->btn_dedit);
@@ -1269,8 +1269,8 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(lded);
 
     ctx->btn_dfgt = lv_button_create(ctx->detail_modal);
-    lv_obj_set_pos(ctx->btn_dfgt, 202, 166);
-    lv_obj_set_size(ctx->btn_dfgt, 188, 36);
+    lv_obj_set_pos(ctx->btn_dfgt, tall ? 144 : 202, tall ? 222 : 166);
+    lv_obj_set_size(ctx->btn_dfgt, tall ? 132 : 188, 36);
     nexa_theme_apply_btn(ctx->btn_dfgt, pal, lv_color_hex(0x3A1219), pal->danger);
     lv_obj_set_style_border_color(ctx->btn_dfgt, pal->danger, 0);
     lv_obj_add_event_cb(ctx->btn_dfgt, on_detail_forget, LV_EVENT_CLICKED, app);
@@ -1285,14 +1285,14 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     ctx->pass_modal = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->pass_modal);
     lv_obj_set_pos(ctx->pass_modal, 0, 0);
-    lv_obj_set_size(ctx->pass_modal, NEXA_SCREEN_WIDTH, NEXA_CONTENT_H);
+    lv_obj_set_size(ctx->pass_modal, lv_pct(100), lv_pct(100));
     lv_obj_set_style_bg_color(ctx->pass_modal, pal->bg, 0);
     lv_obj_set_style_bg_opa(ctx->pass_modal, LV_OPA_COVER, 0);
     lv_obj_remove_flag(ctx->pass_modal, LV_OBJ_FLAG_SCROLLABLE);
 
     ctx->ta_ssid = lv_textarea_create(ctx->pass_modal);
     lv_obj_set_pos(ctx->ta_ssid, 8, 4);
-    lv_obj_set_size(ctx->ta_ssid, 372, 36);
+    lv_obj_set_size(ctx->ta_ssid, app->portrait ? 210 : 372, 36);
     lv_textarea_set_one_line(ctx->ta_ssid, true);
     lv_textarea_set_placeholder_text(ctx->ta_ssid, "Network SSID...");
     lv_obj_set_style_bg_color(ctx->ta_ssid, pal->surface, 0);
@@ -1303,7 +1303,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
 
     ctx->ta_pass = lv_textarea_create(ctx->pass_modal);
     lv_obj_set_pos(ctx->ta_pass, 8, 6);
-    lv_obj_set_size(ctx->ta_pass, 372, 42);
+    lv_obj_set_size(ctx->ta_pass, app->portrait ? 210 : 372, 42);
     lv_textarea_set_one_line(ctx->ta_pass, true);
     lv_textarea_set_placeholder_text(ctx->ta_pass, "Password (empty if Open)...");
     lv_obj_set_style_bg_color(ctx->ta_pass, pal->surface, 0);
@@ -1312,7 +1312,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_add_event_cb(ctx->ta_pass, on_ta_focused, LV_EVENT_FOCUSED, ctx);
 
     ctx->btn_join_ok = lv_button_create(ctx->pass_modal);
-    lv_obj_set_pos(ctx->btn_join_ok, 386, 6);
+    lv_obj_set_pos(ctx->btn_join_ok, app->portrait ? 226 : 386, 6);
     lv_obj_set_size(ctx->btn_join_ok, 86, 42);
     nexa_theme_apply_btn(ctx->btn_join_ok, pal, pal->accent, lv_color_hex(0x0B1220));
     lv_obj_add_event_cb(ctx->btn_join_ok, on_pass_connect, LV_EVENT_CLICKED, app);
@@ -1322,7 +1322,7 @@ void nexa_screen_wifi_build(nexa_ui_app_t *app) {
     lv_obj_center(lco);
 
     ctx->kb = lv_keyboard_create(ctx->pass_modal);
-    lv_obj_set_size(ctx->kb, NEXA_SCREEN_WIDTH, 228);
+    lv_obj_set_size(ctx->kb, lv_pct(100), app->portrait ? 300 : 228);
     lv_obj_align(ctx->kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_keyboard_set_textarea(ctx->kb, ctx->ta_pass);
     lv_obj_add_event_cb(ctx->kb, on_kb_event, LV_EVENT_READY, app);

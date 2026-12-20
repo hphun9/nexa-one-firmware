@@ -29,6 +29,7 @@ static lv_obj_t *text_at(lv_obj_t *parent, int x, int y, const char *text, const
     lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, color, 0);
     lv_obj_set_pos(l, x, y);
+    if (lv_display_get_horizontal_resolution(NULL)==320 && x==16) lv_obj_set_width(l, 288);
     lv_label_set_text(l, text);
     return l;
 }
@@ -190,11 +191,11 @@ static void open_meter(lv_event_t *event) {
     meter_text(ctx);
     static const char *const labels[] = {"-10", "-1", "+1", "+10"};
     for (int i = 0; i < 4; ++i)
-        ctx->steps[i] = choice(app, root, 16 + 114 * i, 121, 106, labels[i], adjust_meter);
-    ctx->notice = text_at(root, 16, 181, "Chỉ lưu khi đã đối chiếu với đồng hồ đo.", &nexa_vi_14, p->warn);
-    choice(app, root, 16, 222, 116, "Cancel", close_page);
-    ctx->reset = choice(app, root, 140, 222, 134, "Reset offset", save_meter);
-    lv_obj_t *save = choice(app, root, 282, 222, 182, "Save", save_meter);
+        ctx->steps[i] = choice(app, root, 16 + (app->portrait ? 146 * (i % 2) : 114 * i), app->portrait ? 121 + 50 * (i / 2) : 121, app->portrait ? 140 : 106, labels[i], adjust_meter);
+    ctx->notice = text_at(root, 16, app->portrait ? 233 : 181, "Chỉ lưu khi đã đối chiếu với đồng hồ đo.", &nexa_vi_14, p->warn);
+    choice(app, root, 16, app->portrait ? 296 : 222, 116, "Cancel", close_page);
+    ctx->reset = choice(app, root, 140, app->portrait ? 296 : 222, 134, "Reset offset", save_meter);
+    lv_obj_t *save = choice(app, root, app->portrait ? 16 : 282, app->portrait ? 356 : 222, app->portrait ? 258 : 182, "Save", save_meter);
     nexa_theme_apply_btn(save, p, p->accent_dim, p->accent);
 }
 
@@ -203,18 +204,18 @@ static void open_power(lv_event_t *event) {
     settings_ctx_t *ctx = app->screen_ctx;
     const nexa_palette_t *p = nexa_theme_palette(app->settings.theme);
     lv_obj_t *root = ctx->panel = page(app, "Always On Display");
-    choice(app, root, 354, 1, 110, "Done", close_page);
+    choice(app, root, app->portrait ? 224 : 354, 1, app->portrait ? 86 : 110, "Done", close_page);
     const char *names[] = {"Off", "Smart", "Eco 15s", "Always"};
     for (int j = 0; j < 4; ++j) {
         int mode = (j + 1) % 4;
-        ctx->modes[mode] = choice(app, root, 16 + 114 * j, 51, 106, names[mode], set_mode);
+        ctx->modes[mode] = choice(app, root, 16 + (app->portrait ? 146 * (j % 2) : 114 * j), app->portrait ? 51 + 50 * (j / 2) : 51, app->portrait ? 140 : 106, names[mode], set_mode);
     }
-    ctx->hint = text_at(root, 16, 108, "", &nexa_vi_14, p->text);
+    ctx->hint = text_at(root, 16, app->portrait ? 158 : 108, "", &nexa_vi_14, p->text);
     show_mode(app);
-    ctx->live = text_at(root, 16, 158, "", &lv_font_montserrat_20, p->accent);
-    ctx->raw = text_at(root, 16, 194, "", &nexa_vi_14, p->text_muted);
-    choice(app, root, 314, 162, 150, "Calibrate", open_meter);
-    text_at(root, 16, 238, "Phần trăm ước tính theo điện áp pin.", &nexa_vi_14, p->text_muted);
+    ctx->live = text_at(root, 16, app->portrait ? 210 : 158, "", &lv_font_montserrat_20, p->accent);
+    ctx->raw = text_at(root, 16, app->portrait ? 246 : 194, "", &nexa_vi_14, p->text_muted);
+    choice(app, root, app->portrait ? 16 : 314, app->portrait ? 293 : 162, 150, "Calibrate", open_meter);
+    text_at(root, 16, app->portrait ? 362 : 238, "Phần trăm ước tính theo điện áp pin.", &nexa_vi_14, p->text_muted);
     nexa_ui_sample_power(app, app->hal->monotonic_ms(app->hal->ctx));
     nexa_settings_power_labels(app);
 }
@@ -240,10 +241,10 @@ static void on_rotate(lv_event_t *e) {
     nexa_ui_app_t *app = lv_event_get_user_data(e);
     settings_ctx_t *ctx = app->screen_ctx;
     app->settings.flip_screen = !app->settings.flip_screen;
-    nexa_ui_rotate(app, 0);
+    nexa_ui_rotate(app, app->portrait ? 1 : 0);
     nexa_err_t result = nexa_settings_save(app->hal, &app->settings);
     lv_label_set_text(ctx->lbl_rotation, result == NEXA_OK
-        ? rotation_label(app->settings.flip_screen) : "Rotate (not saved)");
+        ? app->portrait ? "Flip 180" : rotation_label(app->settings.flip_screen) : "Rotate (not saved)");
 }
 
 static void on_cycle_theme(lv_event_t *e) {
@@ -438,17 +439,17 @@ static void open_lamp(lv_event_t *e) {
     settings_ctx_t *ctx = app->screen_ctx;
     const nexa_palette_t *p = nexa_theme_palette(app->settings.theme);
     lv_obj_t *root = ctx->lamp = page(app, "Check LED  /  90 s");
-    choice(app, root, 354, 1, 110, "Đóng", close_lamp);
+    choice(app, root, app->portrait ? 224 : 354, 1, app->portrait ? 86 : 110, "Đóng", close_lamp);
     ctx->result = text_at(root, 16, 54, "", &nexa_vi_16, p->accent);
     ctx->progress = lv_bar_create(root);
     lv_obj_set_pos(ctx->progress, 16, 85);
-    lv_obj_set_size(ctx->progress, 446, 8);
+    lv_obj_set_size(ctx->progress, app->portrait ? 282 : 446, 8);
     lv_bar_set_range(ctx->progress, 0, 90);
     lv_obj_set_style_bg_color(ctx->progress, p->accent, LV_PART_INDICATOR);
     text_at(root, 16, 116, "Ban đầu   /   Gần nhất   /   Chênh lệch", &nexa_vi_14, p->text_muted);
     ctx->reading = text_at(root, 16, 143, "--", &lv_font_montserrat_20, p->text);
     text_at(root, 16, 192, "Đèn tím: đang thử LED và theo dõi điện áp pin.", &nexa_vi_14, p->text);
-    text_at(root, 16, 220, "Không đo dòng sạc. Giữ nguyên cáp và tải.", &nexa_vi_14, p->text_muted);
+    text_at(root, 16, app->portrait ? 266 : 220, "Không đo dòng sạc. Giữ nguyên cáp và tải.", &nexa_vi_14, p->text_muted);
     ctx->started = app->hal->monotonic_ms(app->hal->ctx);
     ctx->count = 0;
     ctx->checking = true;
@@ -507,7 +508,7 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
 
     /* Left Preferences Column */
     lv_obj_t *left = lv_obj_create(root);
-    lv_obj_set_pos(left, 8, 8);
+    lv_obj_set_pos(left, app->portrait ? 24 : 8, 8);
     lv_obj_set_size(left, 272, 268);
     nexa_theme_apply_card(left, pal, false);
     lv_obj_remove_flag(left, LV_OBJ_FLAG_SCROLLABLE);
@@ -627,8 +628,8 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
 
     /* Right Status & Full Mode Stub Card */
     lv_obj_t *right = lv_obj_create(root);
-    lv_obj_set_pos(right, 288, 8);
-    lv_obj_set_size(right, 184, 268);
+    lv_obj_set_pos(right, app->portrait ? 8 : 288, app->portrait ? 282 : 8);
+    lv_obj_set_size(right, app->portrait ? 304 : 184, app->portrait ? 158 : 268);
     nexa_theme_apply_card(right, pal, true);
     lv_obj_remove_flag(right, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -652,22 +653,27 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
     lv_obj_t *lbe = text_at(right, 2, 48, be_lbl, &lv_font_montserrat_12, pal->warn);
     lv_obj_set_width(lbe, 164);
     lv_label_set_long_mode(lbe, LV_LABEL_LONG_WRAP);
-    choice(app, right, 2, 82, 80, "Thử loa", test_speaker);
-    choice(app, right, 86, 82, 80, "Check LED", open_lamp);
+    if (app->portrait) {
+        lv_obj_add_flag(lfm, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(lstd, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(lbe, LV_OBJ_FLAG_HIDDEN);
+    }
+    choice(app, right, 2, app->portrait ? 0 : 82, app->portrait ? 82 : 80, "Thử loa", test_speaker);
+    choice(app, right, app->portrait ? 90 : 86, app->portrait ? 0 : 82, app->portrait ? 94 : 80, "Check LED", open_lamp);
 
     lv_obj_t *rotate = lv_button_create(right);
-    lv_obj_set_pos(rotate, 2, 137);
-    lv_obj_set_size(rotate, 164, 40);
+    lv_obj_set_pos(rotate, app->portrait ? 190 : 2, app->portrait ? 2 : 137);
+    lv_obj_set_size(rotate, app->portrait ? 92 : 164, 40);
     nexa_theme_apply_btn(rotate, pal, pal->accent_dim, pal->accent);
     lv_obj_add_event_cb(rotate, on_rotate, LV_EVENT_CLICKED, app);
     ctx->lbl_rotation = lv_label_create(rotate);
-    lv_label_set_text(ctx->lbl_rotation, rotation_label(app->settings.flip_screen));
+    lv_label_set_text(ctx->lbl_rotation, app->portrait ? "Flip 180" : rotation_label(app->settings.flip_screen));
     lv_obj_set_style_text_font(ctx->lbl_rotation, &lv_font_montserrat_12, 0);
     lv_obj_center(ctx->lbl_rotation);
 
     lv_obj_t *btn_bot = lv_button_create(right);
-    lv_obj_set_pos(btn_bot, 2, 184);
-    lv_obj_set_size(btn_bot, 80, 32);
+    lv_obj_set_pos(btn_bot, 2, app->portrait ? 51 : 184);
+    lv_obj_set_size(btn_bot, app->portrait ? 136 : 80, app->portrait ? 38 : 32);
     nexa_theme_apply_btn(btn_bot, pal, pal->accent_dim, pal->accent);
     lv_obj_add_event_cb(btn_bot, on_open_bot_settings, LV_EVENT_CLICKED, app);
     lv_obj_t *lrx = lv_label_create(btn_bot);
@@ -676,8 +682,8 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
     lv_obj_center(lrx);
 
     lv_obj_t *btn_wifi = lv_button_create(right);
-    lv_obj_set_pos(btn_wifi, 86, 184);
-    lv_obj_set_size(btn_wifi, 80, 32);
+    lv_obj_set_pos(btn_wifi, app->portrait ? 146 : 86, app->portrait ? 51 : 184);
+    lv_obj_set_size(btn_wifi, app->portrait ? 136 : 80, app->portrait ? 38 : 32);
     nexa_theme_apply_btn(btn_wifi, pal, pal->accent_dim, pal->accent);
     lv_obj_add_event_cb(btn_wifi, on_open_wifi_settings, LV_EVENT_CLICKED, app);
     lv_obj_t *lw = lv_label_create(btn_wifi);
@@ -686,8 +692,8 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
     lv_obj_center(lw);
 
     lv_obj_t *aod = lv_button_create(right);
-    lv_obj_set_pos(aod, 2, 220);
-    lv_obj_set_size(aod, 80, 28);
+    lv_obj_set_pos(aod, 2, app->portrait ? 94 : 220);
+    lv_obj_set_size(aod, app->portrait ? 136 : 80, app->portrait ? 38 : 28);
     nexa_theme_apply_btn(aod, pal, pal->accent_dim, pal->accent);
     lv_obj_add_event_cb(aod, open_power, LV_EVENT_CLICKED, app);
     lv_obj_t *name = lv_label_create(aod);
@@ -696,8 +702,8 @@ void nexa_screen_settings_build(nexa_ui_app_t *app) {
     lv_obj_center(name);
 
     lv_obj_t *btn_about = lv_button_create(right);
-    lv_obj_set_pos(btn_about, 86, 220);
-    lv_obj_set_size(btn_about, 80, 28);
+    lv_obj_set_pos(btn_about, app->portrait ? 146 : 86, app->portrait ? 94 : 220);
+    lv_obj_set_size(btn_about, app->portrait ? 136 : 80, app->portrait ? 38 : 28);
     nexa_theme_apply_btn(btn_about, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_about, on_about, LV_EVENT_CLICKED, app);
     lv_obj_t *la = lv_label_create(btn_about);
@@ -710,7 +716,7 @@ void nexa_screen_about_build(nexa_ui_app_t *app) {
     const nexa_palette_t *pal = nexa_theme_palette(app->settings.theme);
     lv_obj_t *card = lv_obj_create(app->content_area);
     lv_obj_set_pos(card, 16, 12);
-    lv_obj_set_size(card, 448, 266);
+    lv_obj_set_size(card, app->portrait ? 288 : 448, app->portrait ? 414 : 266);
     nexa_theme_apply_card(card, pal, true);
     lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -719,6 +725,10 @@ void nexa_screen_about_build(nexa_ui_app_t *app) {
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(title, pal->accent, 0);
     lv_obj_set_pos(title, 6, 6);
+    if (app->portrait) {
+        lv_obj_set_width(title, 252);
+        lv_obj_set_style_text_font(title, &lv_font_montserrat_16, 0);
+    }
 
     lv_obj_t *body = lv_label_create(card);
     lv_label_set_text(body,
@@ -728,8 +738,8 @@ void nexa_screen_about_build(nexa_ui_app_t *app) {
         "Audio: ES8311 + SC8002B (local WAV capture & playback)\n"
         "Companion: Alpha pixel-art UI\n\n"
         "Local voice commands. Optional HTTPS audio on request.");
-    lv_obj_set_pos(body, 6, 46);
-    lv_obj_set_width(body, 420);
+    lv_obj_set_pos(body, 6, app->portrait ? 64 : 46);
+    lv_obj_set_width(body, app->portrait ? 252 : 420);
     lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(body, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(body, pal->text, 0);

@@ -7,20 +7,20 @@ Open **Map** in the middle of the second launcher row. It works with the radio o
 
 | Control | Result |
 | --- | --- |
-| Drag | Move the map under the center crosshair. Read approximate center coordinates in decimal degrees. |
-| Tap a visible label or dot | Center on that place and zoom to at least 4×. Amber highlights the selection. |
+| Drag | Move the map under the center pin. Read approximate center coordinates in decimal degrees. |
+| Tap a visible label or dot | Center on that place and zoom to at least 4×. The red pin points to the selection. |
 | Places | Browse eight alphabetical pages. Previous and next wrap at the ends. Select a place even if its label is hidden to avoid an overlap. |
 | + and − | Zoom around the center through 1×, 2×, 4×, 8× and 16×. |
 | Fit | Restore the overview and clear the selection. |
 | Circular arrow | Turn the display a quarter turn and resize the map. North stays at the top of the logical view. |
-| Home | Leave the map and return to the saved landscape direction. |
+| Home | Leave the map and return to the Home orientation. |
 
 ![Places](screenshots/map_places.png)
 ![Selected place](screenshots/map_detail.png)
 
 ## Screen orientation
 
-**Settings → Rotate 180 deg** reverses the entire landscape interface, including touch and boot. Tap **Rotate to 0 deg** to undo. The setting applies to the shared UI in both operating modes. Existing screens have fixed 480×320 layouts. Only Map supports both portrait directions. Its quarter turns are temporary and leave the saved setting untouched.
+On Home, tap the top-left rotation button. Standard apps follow Home. Settings can add a saved 180-degree flip. Map also supports temporary quarter turns without changing Home.
 
 The ES3C35P starts at LVGL rotation 270 and the desktop window starts at 0. The UI records this baseline once, adds two quarter turns for the saved flip and applies the map offset modulo four. The driver still reports raw portrait points. LVGL transforms them once. The QSPI dirty rectangle follows the active logical resolution and stays aligned to four pixels. See [LVGL 9.3 rotation](https://docs.lvgl.io/9.3/details/main-modules/display/rotation.html).
 

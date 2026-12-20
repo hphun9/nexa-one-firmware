@@ -235,7 +235,7 @@ void nexa_screen_recorder_build(nexa_ui_app_t *app) {
     /* Left Recorder Deck */
     lv_obj_t *left = lv_obj_create(root);
     lv_obj_set_pos(left, 8, 8);
-    lv_obj_set_size(left, 224, 268);
+    lv_obj_set_size(left, app->portrait ? 304 : 224, 268);
     nexa_theme_apply_card(left, pal, true);
     lv_obj_remove_flag(left, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -273,7 +273,7 @@ void nexa_screen_recorder_build(nexa_ui_app_t *app) {
 
     ctx->lbl_msg = lv_label_create(left);
     lv_label_set_text(ctx->lbl_msg, "Explicit user-started local capture");
-    lv_obj_set_width(ctx->lbl_msg, 196);
+    lv_obj_set_width(ctx->lbl_msg, app->portrait ? 276 : 196);
     lv_label_set_long_mode(ctx->lbl_msg, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(ctx->lbl_msg, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_msg, pal->text_muted, 0);
@@ -281,8 +281,8 @@ void nexa_screen_recorder_build(nexa_ui_app_t *app) {
 
     /* Right Saved WAVs Panel */
     lv_obj_t *right = lv_obj_create(root);
-    lv_obj_set_pos(right, 240, 8);
-    lv_obj_set_size(right, 232, 268);
+    lv_obj_set_pos(right, app->portrait ? 8 : 240, app->portrait ? 284 : 8);
+    lv_obj_set_size(right, app->portrait ? 304 : 232, app->portrait ? 152 : 268);
     nexa_theme_apply_card(right, pal, false);
     lv_obj_remove_flag(right, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -295,7 +295,7 @@ void nexa_screen_recorder_build(nexa_ui_app_t *app) {
     ctx->list = lv_obj_create(right);
     lv_obj_remove_style_all(ctx->list);
     lv_obj_set_pos(ctx->list, 0, 22);
-    lv_obj_set_size(ctx->list, 214, 226);
+    lv_obj_set_size(ctx->list, app->portrait ? 282 : 214, app->portrait ? 106 : 226);
     lv_obj_set_flex_flow(ctx->list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ctx->list, 5, 0);
 

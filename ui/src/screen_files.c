@@ -493,7 +493,7 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     /* Top toolbar (464x44) */
     lv_obj_t *bar = lv_obj_create(root);
     lv_obj_set_pos(bar, 8, 4);
-    lv_obj_set_size(bar, 464, 44);
+    lv_obj_set_size(bar, app->portrait ? 304 : 464, 44);
     nexa_theme_apply_card(bar, pal, false);
     lv_obj_set_style_pad_all(bar, 5, 0);
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
@@ -553,7 +553,7 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     /* Scrollable directory list (464x226) */
     ctx->list = lv_obj_create(root);
     lv_obj_set_pos(ctx->list, 8, 52);
-    lv_obj_set_size(ctx->list, 464, 226);
+    lv_obj_set_size(ctx->list, app->portrait ? 304 : 464, app->portrait ? 382 : 226);
     nexa_theme_apply_card(ctx->list, pal, false);
     lv_obj_set_style_pad_all(ctx->list, 6, 0);
     lv_obj_set_flex_flow(ctx->list, LV_FLEX_FLOW_COLUMN);
@@ -561,8 +561,8 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
 
     /* Warning / empty banner */
     ctx->banner = lv_obj_create(root);
-    lv_obj_set_pos(ctx->banner, 30, 86);
-    lv_obj_set_size(ctx->banner, 420, 150);
+    lv_obj_set_pos(ctx->banner, app->portrait ? 8 : 30, 86);
+    lv_obj_set_size(ctx->banner, app->portrait ? 304 : 420, app->portrait ? 218 : 150);
     nexa_theme_apply_card(ctx->banner, pal, false);
     lv_obj_set_style_border_color(ctx->banner, pal->warn, 0);
     lv_obj_set_flex_flow(ctx->banner, LV_FLEX_FLOW_COLUMN);
@@ -575,7 +575,7 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     lv_label_set_text(ctx->lbl_banner_ico, LV_SYMBOL_SD_CARD);
 
     ctx->lbl_banner = lv_label_create(ctx->banner);
-    lv_obj_set_width(ctx->lbl_banner, 384);
+    lv_obj_set_width(ctx->lbl_banner, app->portrait ? 268 : 384);
     lv_label_set_long_mode(ctx->lbl_banner, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(ctx->lbl_banner, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(ctx->lbl_banner, &lv_font_montserrat_14, 0);
@@ -593,12 +593,12 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     /* File preview modal (464x274) */
     ctx->preview_modal = lv_obj_create(root);
     lv_obj_set_pos(ctx->preview_modal, 8, 4);
-    lv_obj_set_size(ctx->preview_modal, 464, 274);
+    lv_obj_set_size(ctx->preview_modal, app->portrait ? 304 : 464, app->portrait ? 430 : 274);
     nexa_theme_apply_card(ctx->preview_modal, pal, true);
     lv_obj_remove_flag(ctx->preview_modal, LV_OBJ_FLAG_SCROLLABLE);
 
     ctx->lbl_prev_title = lv_label_create(ctx->preview_modal);
-    lv_obj_set_width(ctx->lbl_prev_title, 286);
+    lv_obj_set_width(ctx->lbl_prev_title, app->portrait ? 130 : 286);
     lv_label_set_long_mode(ctx->lbl_prev_title, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(ctx->lbl_prev_title, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(ctx->lbl_prev_title, pal->accent, 0);
@@ -627,14 +627,14 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
 
     lv_obj_t *prev_scroll = lv_obj_create(ctx->preview_modal);
     lv_obj_set_pos(prev_scroll, 0, 34);
-    lv_obj_set_size(prev_scroll, 444, 220);
+    lv_obj_set_size(prev_scroll, app->portrait ? 282 : 444, app->portrait ? 374 : 220);
     lv_obj_set_style_bg_color(prev_scroll, pal->bg, 0);
     lv_obj_set_style_border_color(prev_scroll, pal->border, 0);
     lv_obj_set_style_border_width(prev_scroll, 1, 0);
     lv_obj_set_style_pad_all(prev_scroll, 8, 0);
 
     ctx->lbl_prev_body = lv_label_create(prev_scroll);
-    lv_obj_set_width(ctx->lbl_prev_body, 420);
+    lv_obj_set_width(ctx->lbl_prev_body, app->portrait ? 258 : 420);
     lv_label_set_long_mode(ctx->lbl_prev_body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(ctx->lbl_prev_body, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_prev_body, pal->text, 0);
@@ -644,14 +644,14 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     ctx->confirm_backdrop = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->confirm_backdrop);
     lv_obj_set_pos(ctx->confirm_backdrop, 0, 0);
-    lv_obj_set_size(ctx->confirm_backdrop, NEXA_SCREEN_WIDTH, NEXA_CONTENT_H);
+    lv_obj_set_size(ctx->confirm_backdrop, lv_pct(100), lv_pct(100));
     lv_obj_set_style_bg_color(ctx->confirm_backdrop, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(ctx->confirm_backdrop, LV_OPA_60, 0);
     lv_obj_add_flag(ctx->confirm_backdrop, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(ctx->confirm_backdrop, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *conf_card = lv_obj_create(ctx->confirm_backdrop);
-    lv_obj_set_size(conf_card, 380, 186);
+    lv_obj_set_size(conf_card, app->portrait ? 302 : 380, app->portrait ? 256 : 186);
     lv_obj_center(conf_card);
     nexa_theme_apply_card(conf_card, pal, false);
     lv_obj_set_style_border_color(conf_card, pal->danger, 0);
@@ -666,7 +666,7 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     lv_obj_align(ctx->lbl_conf_title, LV_ALIGN_TOP_MID, 0, 2);
 
     ctx->lbl_conf_body = lv_label_create(conf_card);
-    lv_obj_set_width(ctx->lbl_conf_body, 344);
+    lv_obj_set_width(ctx->lbl_conf_body, app->portrait ? 264 : 344);
     lv_label_set_long_mode(ctx->lbl_conf_body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(ctx->lbl_conf_body, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(ctx->lbl_conf_body, &lv_font_montserrat_14, 0);
@@ -674,7 +674,7 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     lv_obj_align(ctx->lbl_conf_body, LV_ALIGN_TOP_MID, 0, 36);
 
     lv_obj_t *btn_cancel = lv_button_create(conf_card);
-    lv_obj_set_size(btn_cancel, 162, 42);
+    lv_obj_set_size(btn_cancel, app->portrait ? 128 : 162, 42);
     lv_obj_align(btn_cancel, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     nexa_theme_apply_btn(btn_cancel, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_cancel, on_confirm_cancel, LV_EVENT_CLICKED, app);
@@ -684,7 +684,7 @@ void nexa_screen_files_build(nexa_ui_app_t *app) {
     lv_obj_center(lcan);
 
     lv_obj_t *btn_ok = lv_button_create(conf_card);
-    lv_obj_set_size(btn_ok, 162, 42);
+    lv_obj_set_size(btn_ok, app->portrait ? 128 : 162, 42);
     lv_obj_align(btn_ok, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
     nexa_theme_apply_btn(btn_ok, pal, pal->danger, lv_color_hex(0xFFFFFF));
     lv_obj_set_style_border_color(btn_ok, pal->danger, 0);

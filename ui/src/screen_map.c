@@ -693,8 +693,10 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
     lv_obj_t *root = app->content_area;
     const nexa_palette_t *pal = nexa_theme_palette(app->settings.theme);
     button(app, root, LV_SYMBOL_HOME, 4, 4, 44, 40, on_home);
-    if (lv_display_get_horizontal_resolution(NULL) != NEXA_SCREEN_WIDTH ||
-        lv_display_get_vertical_resolution(NULL) != NEXA_SCREEN_HEIGHT) {
+    int32_t width = lv_display_get_horizontal_resolution(NULL);
+    int32_t height = lv_display_get_vertical_resolution(NULL);
+    if (!((width == NEXA_SCREEN_WIDTH && height == NEXA_SCREEN_HEIGHT) ||
+          (width == NEXA_SCREEN_HEIGHT && height == NEXA_SCREEN_WIDTH))) {
         label(root, "Unsupported map resolution", 64, 14, pal->warn);
         return;
     }

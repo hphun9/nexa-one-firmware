@@ -178,6 +178,10 @@ static void on_diag_timer(lv_timer_t *t) {
 
 static lv_obj_t *add_diag_row(lv_obj_t *parent, int y, const char *k, int val_x, int val_w,
                               const nexa_palette_t *pal) {
+    if (lv_display_get_horizontal_resolution(NULL) == 320) {
+        y = 20 + (y - 22) * (val_x == 76 ? 19 : 20) / (val_x == 76 ? 24 : 27);
+        val_w = 276 - val_x;
+    }
     lv_obj_t *lk = lv_label_create(parent);
     lv_label_set_text(lk, k);
     lv_obj_set_pos(lk, 2, y);
@@ -204,7 +208,7 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
     /* Left System & Memory Card */
     lv_obj_t *left = lv_obj_create(root);
     lv_obj_set_pos(left, 8, 8);
-    lv_obj_set_size(left, 228, 268);
+    lv_obj_set_size(left, app->portrait ? 304 : 228, app->portrait ? 214 : 268);
     nexa_theme_apply_card(left, pal, false);
     lv_obj_remove_flag(left, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -225,17 +229,18 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
     lv_obj_t *lnote = lv_label_create(left);
     lv_label_set_text(lnote, "Display: ST77922 480x320 QSPI");
     lv_obj_set_pos(lnote, 2, 190);
+    if (app->portrait) lv_obj_add_flag(lnote,LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_text_font(lnote, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(lnote, pal->text_muted, 0);
 
     ctx->lbl_cal_mv = lv_label_create(left);
     lv_label_set_text(ctx->lbl_cal_mv, "Cal: +0mV");
-    lv_obj_set_pos(ctx->lbl_cal_mv, 2, 221);
+    lv_obj_set_pos(ctx->lbl_cal_mv, 2, app->portrait ? 168 : 221);
     lv_obj_set_style_text_font(ctx->lbl_cal_mv, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(ctx->lbl_cal_mv, pal->accent, 0);
 
     lv_obj_t *btn_cm = lv_button_create(left);
-    lv_obj_set_pos(btn_cm, 108, 214);
+    lv_obj_set_pos(btn_cm, 108, app->portrait ? 158 : 214);
     lv_obj_set_size(btn_cm, 48, 30);
     nexa_theme_apply_btn(btn_cm, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_cm, on_diag_cal_minus, LV_EVENT_CLICKED, app);
@@ -245,7 +250,7 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
     lv_obj_center(lcm);
 
     lv_obj_t *btn_cp = lv_button_create(left);
-    lv_obj_set_pos(btn_cp, 160, 214);
+    lv_obj_set_pos(btn_cp, 160, app->portrait ? 158 : 214);
     lv_obj_set_size(btn_cp, 48, 30);
     nexa_theme_apply_btn(btn_cp, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_cp, on_diag_cal_plus, LV_EVENT_CLICKED, app);
@@ -256,8 +261,8 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
 
     /* Right Power & Peripherals Card */
     lv_obj_t *right = lv_obj_create(root);
-    lv_obj_set_pos(right, 244, 8);
-    lv_obj_set_size(right, 228, 268);
+    lv_obj_set_pos(right, app->portrait ? 8 : 244, app->portrait ? 226 : 8);
+    lv_obj_set_size(right, app->portrait ? 304 : 228, app->portrait ? 214 : 268);
     nexa_theme_apply_card(right, pal, true);
     lv_obj_remove_flag(right, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -276,8 +281,8 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
     ctx->lbl_audio    = add_diag_row(right, 186, "Audio",    68, 142, pal);
 
     lv_obj_t *btn_touch = lv_button_create(right);
-    lv_obj_set_pos(btn_touch, 0, 214);
-    lv_obj_set_size(btn_touch, 66, 34);
+    lv_obj_set_pos(btn_touch, 0, app->portrait ? 158 : 214);
+    lv_obj_set_size(btn_touch, app->portrait ? 88 : 66, 34);
     nexa_theme_apply_btn(btn_touch, pal, pal->surface_alt, pal->text);
     lv_obj_add_event_cb(btn_touch, on_diag_touch, LV_EVENT_CLICKED, app);
     lv_obj_t *lt = lv_label_create(btn_touch);
@@ -286,8 +291,8 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
     lv_obj_center(lt);
 
     lv_obj_t *btn_bus = lv_button_create(right);
-    lv_obj_set_pos(btn_bus, 72, 214);
-    lv_obj_set_size(btn_bus, 62, 34);
+    lv_obj_set_pos(btn_bus, app->portrait ? 94 : 72, app->portrait ? 158 : 214);
+    lv_obj_set_size(btn_bus, app->portrait ? 88 : 62, 34);
     nexa_theme_apply_btn(btn_bus, pal, pal->accent_dim, pal->accent);
     lv_obj_add_event_cb(btn_bus, on_diag_bus, LV_EVENT_CLICKED, app);
     lv_obj_t *lg = lv_label_create(btn_bus);
@@ -296,8 +301,8 @@ void nexa_screen_diag_build(nexa_ui_app_t *app) {
     lv_obj_center(lg);
 
     lv_obj_t *btn_led = lv_button_create(right);
-    lv_obj_set_pos(btn_led, 140, 214);
-    lv_obj_set_size(btn_led, 70, 34);
+    lv_obj_set_pos(btn_led, app->portrait ? 188 : 140, app->portrait ? 158 : 214);
+    lv_obj_set_size(btn_led, app->portrait ? 88 : 70, 34);
     nexa_theme_apply_btn(btn_led, pal, pal->surface_alt, pal->ok);
     lv_obj_add_event_cb(btn_led, on_diag_auto_led, LV_EVENT_CLICKED, app);
     lv_obj_t *ll = lv_label_create(btn_led);

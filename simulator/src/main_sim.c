@@ -222,6 +222,55 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(save_view(dir, "launcher") == 0);
     tap(mouse,30,17);CHECK(lv_display_get_horizontal_resolution(NULL)==320);
     CHECK(save_view(dir,"home-tall")==0);
+    tap(mouse,156,326);
+    CHECK(app.current_screen==NEXA_SCREEN_MAP);
+    CHECK(save_view(dir,"map-direct-tall")==0);
+    CHECK(find_btn_with_label(app.content_area,"Places"));
+    CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+    tap(mouse,27,25);CHECK(app.current_screen==NEXA_SCREEN_LAUNCHER);
+    static const struct {nexa_screen_id_t screen; const char *name;} portrait_apps[]={
+        {NEXA_SCREEN_CLOCK,"clock"},{NEXA_SCREEN_WIFI,"wifi"},{NEXA_SCREEN_I2C,"i2c"},
+        {NEXA_SCREEN_MUSIC,"music"},{NEXA_SCREEN_RECORDER,"record"},{NEXA_SCREEN_FILES,"files"},
+        {NEXA_SCREEN_SETTINGS,"settings"},{NEXA_SCREEN_DIAG,"diag"},{NEXA_SCREEN_ABOUT,"about"},
+        {NEXA_SCREEN_TOUCH_TEST,"touch"}};
+    for(size_t i=0;i<sizeof(portrait_apps)/sizeof(portrait_apps[0]);++i){
+        nexa_ui_navigate(&app,portrait_apps[i].screen);lv_refr_now(NULL);
+        CHECK(app.current_screen==portrait_apps[i].screen);
+        CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+        char file[36];snprintf(file,sizeof file,"tall-%s",portrait_apps[i].name);
+        CHECK(save_view(dir,file)==0);
+        if (app.current_screen==NEXA_SCREEN_ABOUT) {
+            lv_obj_t *card=lv_obj_get_child(app.content_area,0);
+            CHECK(lv_obj_get_width(lv_obj_get_child(card,0))<=lv_obj_get_content_width(card));
+        }
+        if (app.current_screen==NEXA_SCREEN_WIFI) {
+            tap(mouse,90,58);CHECK(save_view(dir,"tab-rf")==0);
+            tap(mouse,148,58);CHECK(save_view(dir,"tab-net")==0);
+            tap(mouse,212,58);CHECK(save_view(dir,"tab-ap")==0);
+            tap(mouse,25,58);tap(mouse,233,98);
+            CHECK(save_view(dir,"tab-join")==0);
+            nexa_ui_navigate(&app,NEXA_SCREEN_WIFI);lv_refr_now(NULL);
+        }
+        if (app.current_screen==NEXA_SCREEN_CLOCK) {
+            tap(mouse,155,57);CHECK(save_view(dir,"tab-alarm")==0);
+            tap(mouse,266,57);CHECK(save_view(dir,"tab-sw")==0);
+        }
+        if (app.current_screen==NEXA_SCREEN_SETTINGS) {
+            tap(mouse,86,444);CHECK(save_view(dir,"tab-aod")==0);
+            CHECK(find_btn_with_label(app.content_area,"Calibrate"));
+            tap(mouse,76,348);CHECK(find_btn_with_label(app.content_area,"Reset offset"));
+            CHECK(save_view(dir,"tab-meter")==0);
+        }
+        for(uint32_t j=0;j<lv_obj_get_child_count(app.content_area);j++){
+            lv_obj_t *node=lv_obj_get_child(app.content_area,(int32_t)j);
+            if(lv_obj_has_flag(node,LV_OBJ_FLAG_HIDDEN))continue;
+            lv_area_t a;lv_obj_get_coords(node,&a);
+            if(a.x1<0||a.x2>=320||a.y1<0||a.y2>=480)fprintf(stderr,"%s: child %u x=%d..%d y=%d..%d\n",file,(unsigned)j,(int)a.x1,(int)a.x2,(int)a.y1,(int)a.y2);
+            CHECK(a.x1>=0 && a.x2<320 && a.y1>=0 && a.y2<480);
+        }
+    }
+    nexa_ui_navigate(&app,NEXA_SCREEN_LAUNCHER);lv_refr_now(NULL);
+    puts("[PASS] Portrait entry: direct Map and all Standard utilities");
     tap(mouse,45,100);CHECK(app.current_screen==NEXA_SCREEN_VOICE);
     CHECK(lv_display_get_horizontal_resolution(NULL)==320);
     CHECK(save_view(dir,"alpha-tall")==0);

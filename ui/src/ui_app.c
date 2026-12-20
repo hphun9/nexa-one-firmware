@@ -31,6 +31,7 @@ static void on_home_clicked(lv_event_t *e) {
     if (!app) return;
     if (app->current_screen==NEXA_SCREEN_LAUNCHER) {
         app->portrait=!app->portrait;
+        app->pocket_portrait=app->portrait;
         nexa_ui_navigate(app,NEXA_SCREEN_LAUNCHER);
         return;
     }
@@ -205,7 +206,18 @@ static void update_status_bar(nexa_ui_app_t *app) {
     }
 
     if (force || app->sb_screen != app->current_screen) {
-        nexa_ui_set_label_if_changed(app->lbl_title, screen_title(app->current_screen));
+        const char *title = screen_title(app->current_screen);
+    if (app->portrait) {
+        switch (app->current_screen) {
+            case NEXA_SCREEN_CLOCK: title = "CLOCK"; break;
+            case NEXA_SCREEN_DIAG: title = "DIAG"; break;
+            case NEXA_SCREEN_MUSIC: title = "MUSIC"; break;
+            case NEXA_SCREEN_WIFI: title = "WI-FI"; break;
+            case NEXA_SCREEN_TOUCH_TEST: title = "TOUCH"; break;
+            default: break;
+        }
+    }
+    nexa_ui_set_label_if_changed(app->lbl_title, title);
     }
 
     /* Focus timer pill */
@@ -722,9 +734,8 @@ void nexa_ui_navigate(nexa_ui_app_t *app, nexa_screen_id_t screen) {
     lv_obj_clean(app->content_area);
     free(app->screen_ctx);
     app->screen_ctx = NULL;
-    /* Keep wider utility screens at their native width, restoring portrait on return. */
-    bool tall=screen==NEXA_SCREEN_MIRROR ? app->pocket_portrait :
-              app->portrait && (screen==NEXA_SCREEN_LAUNCHER || screen==NEXA_SCREEN_VOICE || screen==NEXA_SCREEN_MAP);
+    bool tall = screen == NEXA_SCREEN_MIRROR ? app->pocket_portrait : app->portrait;
+    if (screen == NEXA_SCREEN_BOOT) tall = false;
     nexa_ui_rotate(app,tall?1:0);
     int width=tall?320:480, height=tall?480:320;
     lv_obj_set_width(app->status_bar,width);

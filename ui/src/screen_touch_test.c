@@ -56,15 +56,18 @@ void nexa_screen_touch_test_build(nexa_ui_app_t *app) {
     touch_ctx_t *ctx = (touch_ctx_t *)calloc(1, sizeof(touch_ctx_t));
     app->screen_ctx = ctx;
 
-    lv_obj_t *pad = app->content_area;
+    lv_obj_t *pad = lv_obj_create(app->content_area);
+    lv_obj_remove_style_all(pad);
+    lv_obj_set_size(pad, lv_pct(100), lv_pct(100));
+    lv_obj_remove_flag(pad, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(pad, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(pad, on_pad_event, LV_EVENT_PRESSING, app);
     lv_obj_add_event_cb(pad, on_pad_event, LV_EVENT_PRESSED, app);
 
     add_corner_target(pad, 6, 6, "TL", pal);
-    add_corner_target(pad, 438, 6, "TR", pal);
-    add_corner_target(pad, 6, 242, "BL", pal);
-    add_corner_target(pad, 438, 242, "BR", pal);
+    add_corner_target(pad, app->portrait ? 278 : 438, 6, "TR", pal);
+    add_corner_target(pad, 6, app->portrait ? 402 : 242, "BL", pal);
+    add_corner_target(pad, app->portrait ? 278 : 438, app->portrait ? 402 : 242, "BR", pal);
 
     ctx->lbl_coords = lv_label_create(pad);
     lv_label_set_text(ctx->lbl_coords, "Tap corners & drag to verify");
