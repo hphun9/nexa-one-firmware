@@ -14,6 +14,24 @@ enum {
     OSM_TILE_BYTES = NEXA_OSM_TILE_SIZE * NEXA_OSM_TILE_SIZE * 2
 };
 
+typedef struct { int x,y,score;char name[48];lv_obj_t *btn; } city_hit_t;
+#define CITY_PATH "/maps/HCM099.BIN"
+#define CITY_BLOCK 49152
+#define CITY_SIDE 2048
+#define CITY_SLOTS 9
+
+typedef struct {
+    int id;
+    unsigned tick;
+    uint8_t data[CITY_BLOCK];
+} city_block_t;
+typedef struct {
+    uint8_t index[98304];
+    uint32_t count, directory, directory_crc, base, size;
+    unsigned clock;
+    city_block_t cache[CITY_SLOTS];
+} city_t;
+
 typedef struct {
     bool valid;
     bool missing;
@@ -27,6 +45,10 @@ typedef struct {
 typedef struct {
     nexa_ui_app_t *app;
     nexa_map_t view;
+    city_t city;
+    city_hit_t hit[12];
+    int hits;
+    lv_obj_t *find, *dialog, *field, *notice, *keys, *north;
     const nexa_palette_t *pal;
     const nexa_place_t *selected;
     unsigned turns;
@@ -248,8 +270,11 @@ static void draw_place(map_ctx_t *ctx, const nexa_place_t *place) {
     if (selected) marker(ctx, p, true);
 }
 
+#include "map_city.inc"
+
 /* Zoom only to actual tiles at the focus. Adjacent gaps may use a parent. */
 static bool native_center(map_ctx_t *ctx, int z) {
+    if(z>=15 && city_here(ctx))return true;
     int32_t x=0,y=0;
     nexa_osm_latlon_to_world_px(ctx->osm_lat,ctx->osm_lon,(uint8_t)z,&x,&y);
     return fetch_osm_tile(ctx,(uint8_t)z,x>>8,y>>8)!=NULL;
@@ -347,11 +372,23 @@ static void redraw(map_ctx_t *ctx) {
 
     if (ctx->osm_mode) {
         for (int i = 0; i < MAX_LABELS; ++i) lv_obj_add_flag(ctx->labels[i], LV_OBJ_FLAG_HIDDEN);
-        render_osm_pixels(ctx);
+        ctx->used=0;
+        if(ctx->osm_zoom>=15 && city_here(ctx)) {
+            if(!city_draw(ctx)) {
+                ctx->city.count=0;ctx->osm_zoom=14;snap_native(ctx);
+                for(int i=0;i<MAX_LABELS;i++)lv_obj_add_flag(ctx->labels[i],LV_OBJ_FLAG_HIDDEN);
+                render_osm_pixels(ctx);
+            }
+        } else render_osm_pixels(ctx);
         snprintf(text, sizeof(text), "OSM z%u%s", (unsigned)ctx->osm_zoom,ctx->zoom_limit?" MAX":"");
         lv_label_set_text(ctx->zoom, text);
         if (ctx->lbl_osm) lv_label_set_text(ctx->lbl_osm, "Vector");
     } else {
+        if(ctx->city.size)for(int i=0;i<MAX_LABELS;i++) {
+            lv_obj_set_style_text_font(ctx->labels[i],&lv_font_montserrat_12,0);
+            lv_obj_set_style_text_color(ctx->labels[i],pal->text,0);
+            lv_obj_set_style_bg_color(ctx->labels[i],pal->surface,0);
+        }
         nexa_map_render(v, ctx->pixels, lv_color_to_u16(pal->bg), lv_color_to_u16(pal->border),
                         lv_color_to_u16(pal->accent_dim), lv_color_to_u16(pal->accent));
         ctx->used = 0;
@@ -410,7 +447,9 @@ static void redraw(map_ctx_t *ctx) {
                      ctx->selected->name, (int)c.lat / 1000, (int)c.lat % 1000,
                      (int)c.lon / 1000, (int)c.lon % 1000);
         } else if (tname) {
-            snprintf(text, sizeof(text), "%s   %.4f N   %.4f E", tname, tlat, tlon);
+            if(ctx->osm_mode && ctx->city.count && ctx->has_target)
+                snprintf(text,sizeof(text),"%s",tname);
+            else snprintf(text, sizeof(text), "%s   %.4f N   %.4f E", tname, tlat, tlon);
         } else if (ctx->osm_mode) {
             snprintf(text, sizeof(text), "Center   %.4f N   %.4f E", ctx->osm_lat, ctx->osm_lon);
         } else {
@@ -418,6 +457,8 @@ static void redraw(map_ctx_t *ctx) {
             snprintf(text, sizeof(text), "Center   %d.%03d N   %d.%03d E",
                      (int)c.lat / 1000, (int)c.lat % 1000, (int)c.lon / 1000, (int)c.lon % 1000);
         }
+        lv_obj_set_style_max_width(ctx->info,v->width-8,0);
+        lv_label_set_long_mode(ctx->info,LV_LABEL_LONG_DOT);
         lv_label_set_text(ctx->info, text);
         lv_obj_remove_flag(ctx->info, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -428,7 +469,9 @@ static void redraw(map_ctx_t *ctx) {
     if (ctx->osm_mode) {
         double m_per_px = 156543.03 * cos(ctx->osm_lat * 3.14159265 / 180.0) / (double)(1UL << ctx->osm_zoom);
         int target_m = 1000;
-        if (ctx->osm_zoom >= 15) target_m = 200;
+        if (ctx->osm_zoom >= 18) target_m = 50;
+        else if (ctx->osm_zoom == 17) target_m = 100;
+        else if (ctx->osm_zoom >= 15) target_m = 200;
         else if (ctx->osm_zoom >= 13) target_m = 500;
         else if (ctx->osm_zoom >= 11) target_m = 2000;
         else if (ctx->osm_zoom >= 9) target_m = 10000;
@@ -462,8 +505,13 @@ static void redraw(map_ctx_t *ctx) {
         lv_obj_set_state(ctx->zoom_out, LV_STATE_DISABLED, v->zoom == 0);
     }
 
+    bool show=ctx->osm_mode && ctx->city.count;
+    if(ctx->find)lv_obj_set_flag(ctx->find,LV_OBJ_FLAG_HIDDEN,!show);
+    lv_obj_set_flag(ctx->north,LV_OBJ_FLAG_HIDDEN,show);
     lv_obj_invalidate(ctx->canvas);
 }
+
+#include "map_find.inc"
 
 static void on_map_touch(lv_event_t *e) {
     map_ctx_t *ctx = lv_event_get_user_data(e);
@@ -584,7 +632,7 @@ static void on_toggle_osm(lv_event_t *e) {
             /* Default to TP.HCM street view when OSM toggled without GPS fix */
             ctx->osm_lat = 10.7725;
             ctx->osm_lon = 106.6980;
-            ctx->osm_zoom = 13;
+            ctx->osm_zoom = city_here(ctx)?17:13;
         }
         snap_native(ctx);
     }
@@ -709,7 +757,7 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
     ctx->app = app;
     ctx->turns=app->portrait?1U:0U;
     ctx->pal = pal;
-    ctx->has_osm_sd = probe_osm_sd(app);
+    ctx->has_osm_sd = city_open(ctx) || probe_osm_sd(app);
     nexa_map_fit(&ctx->view);
 
     if (app->map_pending_target) {
@@ -760,7 +808,7 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
         lv_obj_set_style_bg_opa(lbl, LV_OPA_90, 0);
         ctx->labels[i] = lbl;
     }
-    label(ctx->canvas, LV_SYMBOL_UP "\nN", 16, 8, pal->accent);
+    ctx->north=label(ctx->canvas, LV_SYMBOL_UP "\nN", 16, 8, pal->accent);
     ctx->scale = label(ctx->canvas, "", 0, 0, pal->text_muted);
     ctx->info = label(root, "", 0, 0, pal->warn);
     lv_obj_set_style_bg_color(ctx->info, pal->surface, 0);
@@ -771,6 +819,11 @@ void nexa_screen_map_build(nexa_ui_app_t *app) {
     ctx->zoom_in = button(app, root, LV_SYMBOL_PLUS, 0, 0, 46, 46, on_zoom);
     ctx->zoom_out = button(app, root, LV_SYMBOL_MINUS, 0, 0, 46, 46, on_zoom);
 
+    if(ctx->city.count){
+        ctx->find=button(app,root,"Tìm",5,HEADER+5,62,40,city_find);
+        lv_obj_set_style_text_font(lv_obj_get_child(ctx->find,0),&nexa_vi_16,0);
+        lv_obj_set_style_text_font(ctx->info,&nexa_vi_14,0);
+    }
     ctx->picker = lv_obj_create(root);
     lv_obj_remove_style_all(ctx->picker);
     lv_obj_set_size(ctx->picker, lv_pct(100), lv_pct(100));

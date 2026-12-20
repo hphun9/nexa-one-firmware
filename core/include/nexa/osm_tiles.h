@@ -10,7 +10,7 @@ extern "C" {
 
 #define NEXA_OSM_TILE_SIZE 256
 #define NEXA_OSM_MIN_ZOOM  6
-#define NEXA_OSM_MAX_ZOOM  16
+#define NEXA_OSM_MAX_ZOOM  18
 
 typedef struct {
     const char *name;

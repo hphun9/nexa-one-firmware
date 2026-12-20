@@ -19,6 +19,9 @@ extern void nexa_esp_sd_end_idle(void);
 #include "nexa_ui/ui_app.h"
 #include "nvs_flash.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include "mbedtls/sha256.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -243,6 +246,40 @@ static void usj_write_bytes(const void *data, size_t len) {
     (void)usb_serial_jtag_write_bytes(data, len, pdMS_TO_TICKS(100));
 }
 
+#define CITY_FILE ES3C35P_SD_MOUNT_POINT "/maps/HCM099.BIN"
+
+/* A fixed, create-only target. Never truncate an earlier map, even on retry. */
+static FILE *city_create(void) {
+    int fd = open(CITY_FILE, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return NULL;
+    FILE *file = fdopen(fd, "wb");
+    if (!file) close(fd);
+    return file;
+}
+
+/* Reopen the closed SD file, not a digest of the USB input stream. */
+static bool city_hash(uint8_t *work, char *hex) {
+    FILE *file = fopen(CITY_FILE, "rb");
+    if (!file) return false;
+    mbedtls_sha256_context state;
+    mbedtls_sha256_init(&state);
+    bool ok = mbedtls_sha256_starts(&state, 0) == 0;
+    size_t total = 0;
+    while (ok) {
+        size_t n = fread(work, 1, 2800, file);
+        if (!n) { ok = feof(file) && !ferror(file); break; }
+        total += n;
+        ok = total <= 36U * 1024U * 1024U && mbedtls_sha256_update(&state, work, n) == 0;
+        if (total % (2800 * 32) == 0) vTaskDelay(1);
+    }
+    unsigned char digest[32];
+    if (fclose(file)) ok = false;
+    ok = ok && total && mbedtls_sha256_finish(&state, digest) == 0;
+    mbedtls_sha256_free(&state);
+    if (ok) for (int i = 0; i < 32; i++) snprintf(hex + 2*i, 3, "%02x", (unsigned)digest[i]);
+    return ok;
+}
+
 static bool is_safe_maps_path(const char *p) {
     if (!p || strncmp(p, "/maps/", 6) != 0) return false;
     size_t len = strlen(p);
@@ -304,6 +341,61 @@ static int b64_decode_buf(const char *src, uint8_t *dst, size_t max_dst) {
         }
     }
     return (int)out_n;
+}
+
+/* A single synchronous writer in radxa_link_task owns this transaction. The
+ * caller checks SHA-256 of the entire existing prefix before resuming. The
+ * offset and CRC protect retries, not authentication. Use only trusted USB. */
+static uint32_t city_word(const uint8_t *p) {
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static uint32_t city_next(const char *msg, uint8_t *work) {
+    uint32_t offset = 0, expected = 0;
+    unsigned digits = 0;
+    while (*msg >= '0' && *msg <= '9') {
+        if (++digits > 8) return 0;
+        offset = offset * 10 + (unsigned)(*msg++ - '0');
+    }
+    if (offset < 128 || *msg++ != ' ') return 0;
+    for (int i = 0; i < 8; i++) {
+        char ch = *msg++;
+        unsigned v;
+        if (ch >= '0' && ch <= '9') v = (unsigned)(ch - '0');
+        else if (ch >= 'a' && ch <= 'f') v = (unsigned)(ch - 'a') + 10;
+        else return 0;
+        expected = (expected << 4) | v;
+    }
+    if (*msg++ != ' ') return 0;
+    size_t len = strlen(msg);
+    if (!len || len > 3600 || len % 4) return 0;
+    for (size_t j = 0; j < len; j++) {
+        if (msg[j] == '=' && (j + 2 < len || (j + 2 == len && msg[j+1] != '='))) return 0;
+    }
+    int n = b64_decode_buf(msg, work, 2700);
+    if (n <= 0) return 0;
+    uint32_t crc = ~0u;
+    for (int i = 0; i < n; i++) {
+        crc ^= work[i];
+        for (int j = 0; j < 8; j++) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+    }
+    if (~crc != expected) return 0;
+
+    /* O_RDWR alone: no creation, no truncation. Never seek past EOF. */
+    int fd = open(CITY_FILE, O_RDWR);
+    if (fd < 0) return 0;
+    uint8_t h[32];
+    uint32_t next = 0;
+    if (read(fd, h, sizeof(h)) == sizeof(h) && !memcmp(h, "NXCITY01", 8)) {
+        uint32_t index = city_word(h+8), names = city_word(h+12), geometry = city_word(h+16);
+        if (index && index <= 98304 && index % 16 == 0 && names && names <= 2097152 &&
+            geometry && geometry <= 33554432 && city_word(h+28) <= 49152 &&
+            offset + (uint32_t)n <= 128 + index + names + geometry &&
+            lseek(fd, 0, SEEK_END) == (off_t)offset && write(fd, work, (size_t)n) == n) {
+            next = offset + (uint32_t)n;
+        }
+    }
+    return close(fd) == 0 ? next : 0;
 }
 
 static void mark_usb_data_now(void) {
@@ -637,6 +729,26 @@ static void radxa_link_task(void *arg) {
                                     usj_write_bytes("NEXA_RESP:MISSING\n", 18);
                                 }
                             }
+                        } else if (strncmp(line, "NEXA_CMD:CITY_NEXT ", 19) == 0) {
+                            mark_usb_data_now();
+                            uint32_t next = 0;
+                            if (!sd_put_fp && es3c35p_sd_is_mounted()) next = city_next(line + 19, sd_dec);
+                            int rn = snprintf(txbuf, 128, "NEXA_RESP:CITY AT %lu\n", (unsigned long)next);
+                            if (rn > 0) usj_write_bytes(txbuf, (size_t)rn);
+                        } else if (strcmp(line, "NEXA_CMD:CITY_BEGIN") == 0) {
+                            mark_usb_data_now();
+                            if (!sd_put_fp && es3c35p_sd_is_mounted() && (sd_put_fp = city_create())) {
+                                sd_put_written = 0;
+                                (void)setvbuf(sd_put_fp, NULL, _IOFBF, 16384);
+                                usj_write_bytes("NEXA_RESP:CITY READY\n", 21);
+                            } else usj_write_bytes("NEXA_RESP:ERR\n", 14);
+                        } else if (strcmp(line, "NEXA_CMD:CITY_HASH") == 0) {
+                            mark_usb_data_now();
+                            char hex[65];
+                            if (!sd_put_fp && es3c35p_sd_is_mounted() && city_hash(sd_dec, hex)) {
+                                int rn = snprintf(txbuf, 128, "NEXA_RESP:CITY %s\n", hex);
+                                if (rn > 0) usj_write_bytes(txbuf, (size_t)rn);
+                            } else usj_write_bytes("NEXA_RESP:ERR\n", 14);
                         } else if (strncmp(line, "NEXA_CMD:SD_PUT_BEGIN ", 22) == 0) {
                             mark_usb_data_now();
                             if (sd_put_fp) {

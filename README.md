@@ -1,4 +1,12 @@
-# NEXA ONE Standard - ES3C35P 0.9.8-portrait
+# NEXA ONE Standard - ES3C35P 0.9.10-city
+
+### TP.HCM offline streets
+
+Open **Map > OSM SD** without selecting a destination to start near Bến Thành. Tap **Tìm**, enter an unaccented name such as `cho ben thanh`, press the keyboard check mark, then select a result to pin it. The list shows up to 12 matches. Drag to look around. Tap the map to replace a pin, or use Fit to return to the country view. No GPS, live traffic, automatic routing or network requests. Blue arrows show mapped one-way directions, not vehicle permissions. Check posted signs.
+
+The optional `/maps/HCM099.BIN` on microSD contains vector geometry at z15-z18, with a street and landmark index. Missing or invalid index data leaves the original tile viewer available. Detail and coverage depend on the source; not every alley, building or restriction is mapped. To rebuild on a computer with Python 3.12, osmium and shapely, run `python scripts/build_city.py vietnam.osm.pbf HCM099.BIN` using a Vietnam extract containing relation 1973756. Do not overwrite an existing pack. For USB maintenance on a trusted cable, CITY_BEGIN exclusively creates this path. For a new pack send the 128-byte header in one base64 SD_PUT_CHUNK and close with SD_PUT_END. Always check the byte count and SHA-256 using SD_STAT and CITY_HASH after closing the file. An existing file must never be truncated to retry. On 0.9.10, use `scripts/city_transfer.py` with an already verified exclusive link. It validates the entire partial file against the expected package before sending `CITY_NEXT offset crc32 base64` (decimal byte position, eight lowercase hexadecimal checksum digits, up to 2700 raw bytes). The device only writes at the exact end of the fixed file and replies `CITY AT next_offset` after close, or `CITY AT 0` on rejection. If an acknowledgement is missing, recheck the persisted prefix before continuing. Verify the full SHA-256 on the card before use. USB is not authenticated; only connect a trusted host.
+
+Map data: [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL. City data is not bundled with the firmware or source.
 
 Rotate on Home to change the layout of every Standard app and set the next Pocket orientation. Map keeps its own rotate button. Tap a map point to center the pin; the tip marks the coordinate. On OSM SD the zoom buttons skip missing center tiles and MAX means no finer local image. Edge gaps may use a smoothed parent or a grid; no network fetch.
 

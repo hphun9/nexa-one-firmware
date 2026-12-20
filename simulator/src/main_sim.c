@@ -1,4 +1,5 @@
 #include "lvgl.h"
+#include "src/widgets/buttonmatrix/lv_buttonmatrix_private.h"
 #include "nexa_ui/ui_app.h"
 
 #include <stdbool.h>
@@ -194,12 +195,33 @@ static bool same_alpha(lv_obj_t *face,nexa_ui_app_t *app,nexa_alpha_state_t stat
     lv_obj_delete(ref);
     return match;
 }
+static bool city_key(lv_indev_t *mouse,lv_obj_t *kb,const char *txt) {
+    lv_buttonmatrix_t *mat=(lv_buttonmatrix_t *)kb;
+    lv_area_t box;lv_obj_get_coords(kb,&box);
+    for (uint32_t i=0;i<mat->btn_cnt;i++) {
+        if(strcmp(lv_buttonmatrix_get_button_text(kb,i),txt))continue;
+        lv_area_t a=mat->button_areas[i];
+        if(box.x1+a.x1<0 || box.y1+a.y1<0 || box.x1+a.x2>=lv_display_get_horizontal_resolution(NULL) || box.y1+a.y2>=lv_display_get_vertical_resolution(NULL))return false;
+        tap(mouse,box.x1+(a.x1+a.x2)/2,box.y1+(a.y1+a.y2)/2);return true;
+    }
+    return false;
+}
+static bool use_city;
+static bool corrupt_city;
 static bool tile_sd(void *p) { (void)p;return true; }
 static bool tile_exists(void *p,const char *path) {
     (void)p;return !strncmp(path,"/maps/13/",9) || !strncmp(path,"/maps/14/",9);
 }
 static nexa_err_t tile_read(void *p,const char *path,size_t offset,uint8_t *buf,
                             size_t len,size_t *got,uint32_t *total) {
+    if (use_city && getenv("NEXA_TEST_CITY") && !strcmp(path,"/maps/HCM099.BIN")) {
+        FILE *f=fopen(getenv("NEXA_TEST_CITY"),"rb");
+        if(!f)return (nexa_err_t)-1;
+        fseek(f,0,SEEK_END);*total=(uint32_t)ftell(f);
+        fseek(f,(long)offset,SEEK_SET);*got=fread(buf,1,len,f);fclose(f);
+        if(corrupt_city && offset>=128 && *got)buf[0]^=1;
+        return NEXA_OK;
+    }
     if(offset || len!=131072 || !tile_exists(p,path))return (nexa_err_t)-1;
     memset(buf,0x53,len);*got=len;*total=(uint32_t)len;return NEXA_OK;
 }
@@ -489,6 +511,42 @@ static int test_map(nexa_hal_t *hal, const char *dir) {
     CHECK(g_fb[167*480+240]==lv_color_to_u16(lv_color_white()));
     tap(mouse,450,24);CHECK(lv_display_get_horizontal_resolution(NULL)==320);
     tap(mouse,90,24);CHECK(find_btn_with_label(app.content_area,"OSM SD"));
+    if (getenv("NEXA_TEST_CITY")) {
+        use_city=true;corrupt_city=true;
+        nexa_ui_navigate(&app,NEXA_SCREEN_MAP);lv_refr_now(NULL);
+        tap(mouse,190,24);CHECK(find_btn_with_label(app.content_area,"OSM z13"));
+        corrupt_city=false;
+        puts("[PASS] City: bad index falls back to original SD tiles");
+        nexa_ui_navigate(&app,NEXA_SCREEN_MAP);lv_refr_now(NULL);
+        tap(mouse,190,24);
+        CHECK(find_btn_with_label(app.content_area,"OSM z17"));
+        CHECK(save_view(dir,"city17")==0);
+        tap(mouse,449,160);CHECK(find_btn_with_label(app.content_area,"OSM z18"));
+        CHECK(save_view(dir,"city18")==0);
+        tap(mouse,450,24);CHECK(lv_display_get_horizontal_resolution(NULL)==320);
+        CHECK(save_view(dir,"city-tall")==0);
+        tap(mouse,289,139);CHECK(find_btn_with_label(app.content_area,"OSM z17"));
+        pointer(mouse,222,207,true);pointer(mouse,96,177,true);pointer(mouse,96,177,false);
+        CHECK(find_btn_with_label(app.content_area,"OSM z17"));
+        for(int orientation=0;orientation<2;orientation++) {
+            CHECK(find_btn_with_label(app.content_area,"Tìm"));tap(mouse,36,72);
+            lv_obj_t *keys=child_type(lv_obj_get_child(app.content_area,-1),&lv_keyboard_class);CHECK(keys);
+            CHECK(save_view(dir,orientation?"city-keys":"city-keys-tall")==0);
+            for(const char *q="cho ben thanh";*q;q++)CHECK(city_key(mouse,keys,(char[]){*q,0}));
+            CHECK(city_key(mouse,keys,LV_SYMBOL_OK));lv_refr_now(NULL);
+            CHECK(save_view(dir,orientation?"city-hits":"city-hits-tall")==0);
+            lv_obj_t *result=find_btn_with_label(lv_obj_get_child(app.content_area,-1),"Chợ Bến Thành");CHECK(result);
+            lv_area_t hit;lv_obj_get_coords(result,&hit);CHECK(hit.y1>=46&&hit.y2<lv_display_get_vertical_resolution(NULL));
+            tap(mouse,(hit.x1+hit.x2)/2,(hit.y1+hit.y2)/2);
+            CHECK(find_btn_with_label(app.content_area,"OSM z18"));
+            CHECK(save_view(dir,orientation?"city-pin":"city-pin-tall")==0);
+            int w=lv_display_get_horizontal_resolution(NULL),h=lv_display_get_vertical_resolution(NULL);
+            CHECK(g_fb[((h+48)/2-17)*w+w/2]==lv_color_to_u16(lv_color_white()));
+            if(!orientation)tap(mouse,292,24);
+        }
+        puts("[PASS] City search: keyboard, space, OK, Chợ Bến Thành and pin x2");
+        puts("[PASS] City: real offline pack, native zoom, portrait and drag");
+    }
     *hal=initial;nexa_ui_navigate(&app,NEXA_SCREEN_MAP);lv_refr_now(NULL);
     puts("[PASS] Map: pin tip, native SD zoom cap, tap to center, portrait OSM switch");
     CHECK(save_view(dir, "map") == 0);

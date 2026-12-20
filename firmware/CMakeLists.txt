@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "0.9.8-portrait")
+set(PROJECT_VER "0.9.10-city")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(nexa-one-standard)
